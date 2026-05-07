@@ -2,6 +2,8 @@
 
 import { Printer } from "lucide-react";
 import { OahFormView } from "./OahFormView";
+import { OahPdfDocument } from "./OrdonnancePdfDocument";
+import { PdfDownloadButton } from "./PdfDownloadButton";
 import type { OahMetadata } from "@/lib/oah";
 import {
   Dialog,
@@ -44,9 +46,19 @@ export function OahModal({ open, onClose, ordonnance, metadata }: Props) {
             </div>
           </div>
           <div className="flex gap-2">
-            <Button onClick={() => window.print()} size="sm">
+            <PdfDownloadButton
+              document={
+                <OahPdfDocument
+                  ord={{ ...ordonnance, type: "oah" }}
+                  metadata={metadata}
+                />
+              }
+              fileName={`OAH-${ordonnance.patient.nom}-${ordonnance.id.slice(-6)}.pdf`}
+              label="Télécharger PDF"
+            />
+            <Button onClick={() => window.print()} variant="outline" size="sm">
               <Printer className="h-4 w-4" />
-              Imprimer / PDF
+              Imprimer
             </Button>
             <Button onClick={onClose} variant="outline" size="sm">
               Fermer

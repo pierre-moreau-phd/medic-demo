@@ -2,6 +2,8 @@
 
 import { Printer } from "lucide-react";
 import { PerfadomFormView } from "./PerfadomFormView";
+import { PerfadomPdfDocument } from "./OrdonnancePdfDocument";
+import { PdfDownloadButton } from "./PdfDownloadButton";
 import type { PerfadomMetadata } from "@/lib/perfadom";
 import {
   Dialog,
@@ -42,9 +44,19 @@ export function PerfadomModal({ open, onClose, ordonnance, metadata }: Props) {
             </div>
           </div>
           <div className="flex gap-2">
-            <Button onClick={() => window.print()} size="sm">
+            <PdfDownloadButton
+              document={
+                <PerfadomPdfDocument
+                  ord={{ ...ordonnance, type: "perfadom" }}
+                  metadata={metadata}
+                />
+              }
+              fileName={`PERFADOM-${ordonnance.patient.nom}-${ordonnance.id.slice(-6)}.pdf`}
+              label="Télécharger PDF"
+            />
+            <Button onClick={() => window.print()} variant="outline" size="sm">
               <Printer className="h-4 w-4" />
-              Imprimer / PDF
+              Imprimer
             </Button>
             <Button onClick={onClose} variant="outline" size="sm">
               Fermer
