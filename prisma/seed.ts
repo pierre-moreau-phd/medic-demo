@@ -1,0 +1,322 @@
+import { PrismaClient } from "@prisma/client";
+import { faker } from "@faker-js/faker/locale/fr";
+
+const prisma = new PrismaClient();
+
+// --- Données métier réalistes ---
+
+const MACHINES: Array<{
+  type: string;
+  modele: string;
+  marque: string;
+  taille?: string;
+  description: string;
+  codeLPPRfictif: string;
+}> = [
+  // CPAP — apnée du sommeil
+  { type: "CPAP", modele: "AirSense 11", marque: "ResMed", taille: "Standard", description: "PPC auto-pilotée avec humidificateur intégré", codeLPPRfictif: "1140004" },
+  { type: "CPAP", modele: "AirSense 10 AutoSet", marque: "ResMed", taille: "Standard", description: "PPC auto-pilotée référence", codeLPPRfictif: "1140004" },
+  { type: "CPAP", modele: "DreamStation 2", marque: "Philips", taille: "Standard", description: "PPC auto-pilotée nouvelle génération", codeLPPRfictif: "1140004" },
+  { type: "CPAP", modele: "Prisma SMART", marque: "Löwenstein", taille: "Standard", description: "PPC auto-pilotée connectée", codeLPPRfictif: "1140004" },
+  { type: "CPAP", modele: "AirCurve 10 VAuto", marque: "ResMed", taille: "Standard", description: "BiPAP auto-pilotée pour formes sévères", codeLPPRfictif: "1141015" },
+  // Masques CPAP
+  { type: "CPAP", modele: "Masque nasal AirFit N20", marque: "ResMed", taille: "S", description: "Masque nasal taille petite", codeLPPRfictif: "1170128" },
+  { type: "CPAP", modele: "Masque nasal AirFit N20", marque: "ResMed", taille: "M", description: "Masque nasal taille moyenne", codeLPPRfictif: "1170128" },
+  { type: "CPAP", modele: "Masque nasal AirFit N20", marque: "ResMed", taille: "L", description: "Masque nasal taille large", codeLPPRfictif: "1170128" },
+  { type: "CPAP", modele: "Masque facial AirFit F30i", marque: "ResMed", taille: "M", description: "Masque facial connexion sommet de tête", codeLPPRfictif: "1170128" },
+  { type: "CPAP", modele: "Masque pédiatrique Pixi", marque: "ResMed", taille: "Pédiatrique", description: "Masque adapté aux enfants 2-7 ans", codeLPPRfictif: "1170128" },
+  // Oxygénothérapie
+  { type: "oxygene", modele: "Inogen One G5", marque: "Inogen", description: "Concentrateur d'oxygène portable", codeLPPRfictif: "1190068" },
+  { type: "oxygene", modele: "EverFlo", marque: "Philips Respironics", description: "Concentrateur d'oxygène fixe 5L/min", codeLPPRfictif: "1190068" },
+  { type: "oxygene", modele: "Bouteille O2 portable B5", marque: "Air Liquide", description: "Bouteille oxygène gazeux 5L", codeLPPRfictif: "1190068" },
+  { type: "oxygene", modele: "Réservoir O2 liquide Helios", marque: "Linde Healthcare", description: "Système oxygène liquide à domicile", codeLPPRfictif: "1190068" },
+  // Perfusion
+  { type: "perfusion", modele: "Pompe SapphireH100", marque: "Eitan Medical", description: "Pompe à perfusion ambulatoire multi-thérapie", codeLPPRfictif: "1196071" },
+  { type: "perfusion", modele: "Pompe Bodyguard 575", marque: "Caesarea Medical", description: "Pompe à perfusion volumétrique", codeLPPRfictif: "1196071" },
+  { type: "perfusion", modele: "Cathéter PICC", marque: "BD", description: "Cathéter veineux central inséré périphériquement", codeLPPRfictif: "1196071" },
+  // Dialyse
+  { type: "dialyse", modele: "HomeChoice Claria", marque: "Baxter", description: "Cycleur de dialyse péritonéale automatisée", codeLPPRfictif: "1199031" },
+  { type: "dialyse", modele: "Stay Safe", marque: "Fresenius Medical Care", description: "Système dialyse péritonéale continue ambulatoire", codeLPPRfictif: "1199031" },
+  // Nutrition entérale
+  { type: "nutrition_enterale", modele: "Pompe Compat Ella", marque: "Nestlé Health Science", description: "Pompe nutrition entérale ambulatoire", codeLPPRfictif: "1146013" },
+];
+
+const MEDICATIONS: Array<{
+  nomCommercial: string;
+  dci: string;
+  atc: string;
+  formeGalenique: string;
+  dosageDefault: string;
+}> = [
+  // Antalgiques
+  { nomCommercial: "Doliprane", dci: "Paracétamol", atc: "N02BE01", formeGalenique: "comprimé", dosageDefault: "1000 mg" },
+  { nomCommercial: "Dafalgan", dci: "Paracétamol", atc: "N02BE01", formeGalenique: "comprimé effervescent", dosageDefault: "500 mg" },
+  { nomCommercial: "Topalgic LP", dci: "Tramadol", atc: "N02AX02", formeGalenique: "comprimé LP", dosageDefault: "100 mg" },
+  { nomCommercial: "Skenan LP", dci: "Sulfate de morphine", atc: "N02AA01", formeGalenique: "gélule LP", dosageDefault: "30 mg" },
+  { nomCommercial: "Oxycontin LP", dci: "Oxycodone", atc: "N02AA05", formeGalenique: "comprimé LP", dosageDefault: "10 mg" },
+  { nomCommercial: "Durogesic", dci: "Fentanyl", atc: "N02AB03", formeGalenique: "patch transdermique", dosageDefault: "25 µg/h" },
+  // Anticoagulants
+  { nomCommercial: "Lovenox", dci: "Énoxaparine sodique", atc: "B01AB05", formeGalenique: "solution injectable SC", dosageDefault: "4000 UI" },
+  { nomCommercial: "Innohep", dci: "Tinzaparine sodique", atc: "B01AB10", formeGalenique: "solution injectable SC", dosageDefault: "10000 UI" },
+  { nomCommercial: "Eliquis", dci: "Apixaban", atc: "B01AF02", formeGalenique: "comprimé pelliculé", dosageDefault: "5 mg" },
+  { nomCommercial: "Xarelto", dci: "Rivaroxaban", atc: "B01AF01", formeGalenique: "comprimé pelliculé", dosageDefault: "20 mg" },
+  { nomCommercial: "Pradaxa", dci: "Dabigatran", atc: "B01AE07", formeGalenique: "gélule", dosageDefault: "150 mg" },
+  { nomCommercial: "Coumadine", dci: "Warfarine", atc: "B01AA03", formeGalenique: "comprimé sécable", dosageDefault: "5 mg" },
+  // Diurétiques
+  { nomCommercial: "Lasilix", dci: "Furosémide", atc: "C03CA01", formeGalenique: "comprimé", dosageDefault: "40 mg" },
+  { nomCommercial: "Aldactone", dci: "Spironolactone", atc: "C03DA01", formeGalenique: "comprimé pelliculé", dosageDefault: "75 mg" },
+  // Pneumo / BPCO / asthme
+  { nomCommercial: "Bricanyl Turbuhaler", dci: "Terbutaline", atc: "R03AC03", formeGalenique: "inhalation poudre", dosageDefault: "500 µg" },
+  { nomCommercial: "Ventoline", dci: "Salbutamol", atc: "R03AC02", formeGalenique: "aérosol doseur", dosageDefault: "100 µg/dose" },
+  { nomCommercial: "Pulmicort Turbuhaler", dci: "Budésonide", atc: "R03BA02", formeGalenique: "inhalation poudre", dosageDefault: "400 µg" },
+  { nomCommercial: "Symbicort", dci: "Formotérol/Budésonide", atc: "R03AK07", formeGalenique: "inhalation poudre", dosageDefault: "200/6 µg" },
+  { nomCommercial: "Spiriva Respimat", dci: "Tiotropium", atc: "R03BB04", formeGalenique: "solution inhalation", dosageDefault: "2,5 µg/dose" },
+  { nomCommercial: "Atrovent", dci: "Ipratropium", atc: "R03BB01", formeGalenique: "aérosol doseur", dosageDefault: "20 µg/dose" },
+  { nomCommercial: "Seretide Diskus", dci: "Salmétérol/Fluticasone", atc: "R03AK06", formeGalenique: "inhalation poudre", dosageDefault: "50/500 µg" },
+  // Antibiotiques
+  { nomCommercial: "Augmentin", dci: "Amoxicilline/Acide clavulanique", atc: "J01CR02", formeGalenique: "comprimé pelliculé", dosageDefault: "1 g/125 mg" },
+  { nomCommercial: "Clamoxyl", dci: "Amoxicilline", atc: "J01CA04", formeGalenique: "gélule", dosageDefault: "500 mg" },
+  { nomCommercial: "Pyostacine", dci: "Pristinamycine", atc: "J01FG01", formeGalenique: "comprimé pelliculé", dosageDefault: "500 mg" },
+  { nomCommercial: "Tavanic", dci: "Lévofloxacine", atc: "J01MA12", formeGalenique: "comprimé pelliculé", dosageDefault: "500 mg" },
+  { nomCommercial: "Bactrim Forte", dci: "Sulfaméthoxazole/Triméthoprime", atc: "J01EE01", formeGalenique: "comprimé", dosageDefault: "800/160 mg" },
+  { nomCommercial: "Flagyl", dci: "Métronidazole", atc: "P01AB01", formeGalenique: "comprimé pelliculé", dosageDefault: "500 mg" },
+  // Gastro / digestif
+  { nomCommercial: "Inexium", dci: "Ésoméprazole", atc: "A02BC05", formeGalenique: "comprimé gastro-résistant", dosageDefault: "40 mg" },
+  { nomCommercial: "Mopral", dci: "Oméprazole", atc: "A02BC01", formeGalenique: "gélule gastro-résistante", dosageDefault: "20 mg" },
+  { nomCommercial: "Pantozol", dci: "Pantoprazole", atc: "A02BC02", formeGalenique: "comprimé gastro-résistant", dosageDefault: "40 mg" },
+  { nomCommercial: "Smecta", dci: "Diosmectite", atc: "A07BC05", formeGalenique: "poudre suspension orale", dosageDefault: "3 g" },
+  { nomCommercial: "Imodium", dci: "Lopéramide", atc: "A07DA03", formeGalenique: "gélule", dosageDefault: "2 mg" },
+  { nomCommercial: "Spasfon", dci: "Phloroglucinol", atc: "A03AX12", formeGalenique: "comprimé", dosageDefault: "80 mg" },
+  { nomCommercial: "Forlax", dci: "Macrogol 4000", atc: "A06AD15", formeGalenique: "poudre", dosageDefault: "10 g" },
+  // Cardio / antihypertenseurs
+  { nomCommercial: "Coversyl", dci: "Périndopril", atc: "C09AA04", formeGalenique: "comprimé pelliculé", dosageDefault: "5 mg" },
+  { nomCommercial: "Amlor", dci: "Amlodipine", atc: "C08CA01", formeGalenique: "gélule", dosageDefault: "5 mg" },
+  { nomCommercial: "Loxen LP", dci: "Nicardipine", atc: "C08CA04", formeGalenique: "gélule LP", dosageDefault: "50 mg" },
+  { nomCommercial: "Kardégic", dci: "Acétylsalicylate de lysine", atc: "B01AC06", formeGalenique: "poudre suspension", dosageDefault: "75 mg" },
+  { nomCommercial: "Plavix", dci: "Clopidogrel", atc: "B01AC04", formeGalenique: "comprimé pelliculé", dosageDefault: "75 mg" },
+  // Endocrino
+  { nomCommercial: "Levothyrox", dci: "Lévothyroxine sodique", atc: "H03AA01", formeGalenique: "comprimé sécable", dosageDefault: "75 µg" },
+  { nomCommercial: "Glucophage", dci: "Metformine", atc: "A10BA02", formeGalenique: "comprimé pelliculé", dosageDefault: "1000 mg" },
+  { nomCommercial: "Diamicron LM", dci: "Gliclazide", atc: "A10BB09", formeGalenique: "comprimé LM", dosageDefault: "30 mg" },
+  { nomCommercial: "Lantus SoloStar", dci: "Insuline glargine", atc: "A10AE04", formeGalenique: "stylo prérempli", dosageDefault: "100 UI/mL" },
+  { nomCommercial: "NovoRapid FlexPen", dci: "Insuline aspart", atc: "A10AB05", formeGalenique: "stylo prérempli", dosageDefault: "100 UI/mL" },
+  // Neuro / psy
+  { nomCommercial: "Zoloft", dci: "Sertraline", atc: "N06AB06", formeGalenique: "comprimé pelliculé", dosageDefault: "50 mg" },
+  { nomCommercial: "Lexomil", dci: "Bromazépam", atc: "N05BA08", formeGalenique: "comprimé sécable", dosageDefault: "6 mg" },
+  { nomCommercial: "Xanax", dci: "Alprazolam", atc: "N05BA12", formeGalenique: "comprimé", dosageDefault: "0,25 mg" },
+  { nomCommercial: "Stilnox", dci: "Zolpidem", atc: "N05CF02", formeGalenique: "comprimé pelliculé", dosageDefault: "10 mg" },
+  { nomCommercial: "Imovane", dci: "Zopiclone", atc: "N05CF01", formeGalenique: "comprimé pelliculé", dosageDefault: "7,5 mg" },
+  // Oncologie / antiémétique
+  { nomCommercial: "Zophren", dci: "Ondansétron", atc: "A04AA01", formeGalenique: "comprimé orodispersible", dosageDefault: "8 mg" },
+  { nomCommercial: "Primperan", dci: "Métoclopramide", atc: "A03FA01", formeGalenique: "comprimé", dosageDefault: "10 mg" },
+];
+
+const USERS: Array<{
+  role: string;
+  civilite: string;
+  nom: string;
+  prenom: string;
+  email: string;
+  rppsFictif?: string;
+  adeliFictif?: string;
+  specialite?: string;
+}> = [
+  { role: "medecin", civilite: "Dr.", nom: "Lefèvre", prenom: "Marie", email: "marie.lefevre@medic-demo.fr", rppsFictif: "10000111111", specialite: "Médecine générale" },
+  { role: "medecin", civilite: "Dr.", nom: "Petit", prenom: "Hugo", email: "hugo.petit@medic-demo.fr", rppsFictif: "10000222222", specialite: "Pneumologie" },
+  { role: "ide", civilite: "Mme", nom: "Dubois", prenom: "Sophie", email: "sophie.dubois@medic-demo.fr", adeliFictif: "807701111" },
+  { role: "ide", civilite: "Mme", nom: "Roux", prenom: "Camille", email: "camille.roux@medic-demo.fr", adeliFictif: "807702222" },
+  { role: "psad_admin", civilite: "M.", nom: "Garcia", prenom: "Jean-Luc", email: "jl.garcia@medic-demo.fr" },
+];
+
+// --- Seed ---
+
+async function main() {
+  console.log("🧹 Reset des tables...");
+  await prisma.auditLog.deleteMany();
+  await prisma.ordonnanceItem.deleteMany();
+  await prisma.ordonnance.deleteMany();
+  await prisma.medication.deleteMany();
+  await prisma.machine.deleteMany();
+  await prisma.user.deleteMany();
+  await prisma.patient.deleteMany();
+
+  // --- Users ---
+  console.log("👥 Seed users...");
+  const users = await Promise.all(
+    USERS.map((u) =>
+      prisma.user.create({
+        data: { ...u, signaturePubKeyFake: u.role === "medecin" ? `fake-pubkey-${u.nom.toLowerCase()}` : null },
+      })
+    )
+  );
+  const medecins = users.filter((u) => u.role === "medecin");
+  const ides = users.filter((u) => u.role === "ide");
+
+  // --- Patients ---
+  console.log("🧑 Seed 50 patients...");
+  faker.seed(42);
+  const civilites = ["M.", "Mme"];
+  const groupes = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"];
+  const patientsCreated = await Promise.all(
+    Array.from({ length: 50 }).map(() => {
+      const civilite = faker.helpers.arrayElement(civilites);
+      const sexe = civilite === "Mme" ? "female" : "male";
+      const prenom = faker.person.firstName(sexe);
+      const nom = faker.person.lastName();
+      const dateNaissance = faker.date.birthdate({ min: 35, max: 95, mode: "age" });
+      return prisma.patient.create({
+        data: {
+          civilite,
+          nom,
+          prenom,
+          dateNaissance,
+          numeroSecuFictif: `${civilite === "Mme" ? "2" : "1"}${faker.string.numeric(12)}`,
+          telephoneMobile: `06${faker.string.numeric(8)}`,
+          telephoneFixe: faker.helpers.maybe(() => `03${faker.string.numeric(8)}`, { probability: 0.4 }) ?? null,
+          email: faker.helpers.maybe(() => faker.internet.email({ firstName: prenom, lastName: nom }).toLowerCase(), { probability: 0.6 }) ?? null,
+          adresse: faker.location.streetAddress(),
+          ville: faker.helpers.arrayElement(["Amiens", "Abbeville", "Saint-Quentin", "Beauvais", "Compiègne", "Soissons", "Laon"]),
+          codePostal: faker.helpers.arrayElement(["80000", "80100", "02100", "60000", "60200", "02200", "02000"]),
+          groupeSanguin: faker.helpers.maybe(() => faker.helpers.arrayElement(groupes), { probability: 0.5 }) ?? null,
+          poidsKg: parseFloat(faker.number.float({ min: 45, max: 120, fractionDigits: 1 }).toFixed(1)),
+          tailleCm: faker.number.int({ min: 150, max: 195 }),
+        },
+      });
+    })
+  );
+
+  // --- Machines ---
+  console.log("🛠️  Seed machines...");
+  const machinesCreated = await Promise.all(
+    MACHINES.map((m) =>
+      prisma.machine.create({
+        data: { ...m, stock: faker.number.int({ min: 0, max: 50 }) },
+      })
+    )
+  );
+
+  // --- Medications ---
+  console.log("💊 Seed médicaments...");
+  const medsCreated = await Promise.all(
+    MEDICATIONS.map((m, i) =>
+      prisma.medication.create({
+        data: { ...m, cipFictif: `34009${faker.string.numeric(7)}${i}` },
+      })
+    )
+  );
+
+  // --- Ordonnances historiques ---
+  console.log("📄 Seed 30 ordonnances historiques...");
+  const STATUSES: Array<{ status: string; weight: number }> = [
+    { status: "signed", weight: 20 },
+    { status: "draft", weight: 7 },
+    { status: "pending_signature", weight: 2 },
+    { status: "rejected", weight: 1 },
+  ];
+  const weighted = STATUSES.flatMap((s) => Array(s.weight).fill(s.status));
+
+  for (let i = 0; i < 30; i++) {
+    const patient = faker.helpers.arrayElement(patientsCreated);
+    const demandeur = faker.helpers.arrayElement([...medecins, ...ides]);
+    const status = faker.helpers.arrayElement(weighted);
+    const isSigned = status === "signed";
+    const signer = isSigned ? faker.helpers.arrayElement(medecins) : null;
+    const createdAt = faker.date.past({ years: 0.5 });
+    const signedAt = isSigned ? faker.date.between({ from: createdAt, to: new Date() }) : null;
+
+    const itemsCount = faker.number.int({ min: 1, max: 3 });
+    const items: Array<{
+      type: string;
+      machineId?: string;
+      medicationId?: string;
+      quantite: number;
+      dureeJours?: number;
+      posologie?: string;
+    }> = [];
+    for (let j = 0; j < itemsCount; j++) {
+      const isMachine = faker.datatype.boolean({ probability: 0.45 });
+      if (isMachine) {
+        const machine = faker.helpers.arrayElement(machinesCreated);
+        items.push({
+          type: "machine",
+          machineId: machine.id,
+          quantite: 1,
+          dureeJours: faker.helpers.arrayElement([30, 90, 180, 365]),
+        });
+      } else {
+        const med = faker.helpers.arrayElement(medsCreated);
+        items.push({
+          type: "medication",
+          medicationId: med.id,
+          quantite: faker.number.int({ min: 1, max: 3 }),
+          dureeJours: faker.helpers.arrayElement([7, 14, 30, 90]),
+          posologie: faker.helpers.arrayElement([
+            "1 cp matin et soir",
+            "2 cp matin",
+            "1 cp 3 fois par jour",
+            "1 inhalation 2 fois par jour",
+            "1 patch tous les 3 jours",
+            "selon protocole",
+          ]),
+        });
+      }
+    }
+
+    await prisma.ordonnance.create({
+      data: {
+        patientId: patient.id,
+        demandeurId: demandeur.id,
+        signerId: signer?.id,
+        status,
+        motif: faker.helpers.arrayElement([
+          "Renouvellement traitement chronique",
+          "Installation matériel à domicile",
+          "Suivi BPCO",
+          "Suivi insuffisance cardiaque",
+          "Apnée du sommeil — initiation",
+          "Oxygénothérapie de longue durée",
+          "Antalgie post-opératoire",
+        ]),
+        createdAt,
+        signedAt,
+        items: { create: items },
+      },
+    });
+  }
+
+  // --- Audit log seed (quelques entrées d'exemple) ---
+  console.log("📝 Seed audit log...");
+  await prisma.auditLog.createMany({
+    data: Array.from({ length: 10 }).map(() => ({
+      timestamp: faker.date.past({ years: 0.1 }),
+      userId: faker.helpers.arrayElement(users).id,
+      role: faker.helpers.arrayElement(["medecin", "ide", "psad_admin"]),
+      tool: faker.helpers.arrayElement(["list_patients", "get_patient", "create_ordonnance_draft", "sign_ordonnance"]),
+      argsJson: JSON.stringify({ demo: true }),
+      resultJson: JSON.stringify({ ok: true }),
+      status: "success",
+    })),
+  });
+
+  // --- Récap ---
+  const counts = {
+    users: await prisma.user.count(),
+    patients: await prisma.patient.count(),
+    machines: await prisma.machine.count(),
+    medications: await prisma.medication.count(),
+    ordonnances: await prisma.ordonnance.count(),
+    ordonnanceItems: await prisma.ordonnanceItem.count(),
+    auditLogs: await prisma.auditLog.count(),
+  };
+  console.log("\n✅ Seed terminé :");
+  console.table(counts);
+}
+
+main()
+  .catch((e) => {
+    console.error(e);
+    process.exit(1);
+  })
+  .finally(async () => {
+    await prisma.$disconnect();
+  });
