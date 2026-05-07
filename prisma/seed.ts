@@ -182,6 +182,7 @@ const NAMED_PATIENTS: Array<{
   { civilite: "M.", nom: "KERVAL", prenom: "Paul", dateNaissance: "1955-06-20", poidsKg: 78, ville: "Amiens", codePostal: "80000" },
   { civilite: "Mme", nom: "BERNARD", prenom: "Hélène", dateNaissance: "1948-11-04", poidsKg: 62, ville: "Abbeville", codePostal: "80100" },
   { civilite: "M.", nom: "MOREAU", prenom: "Lucien", dateNaissance: "1942-07-18", poidsKg: 71, ville: "Amiens", codePostal: "80000" },
+  { civilite: "Mlle", nom: "MARTIN", prenom: "Léa", dateNaissance: "2018-04-22", poidsKg: 28, ville: "Amiens", codePostal: "80000" },
 ];
 
 // --- Seed ---

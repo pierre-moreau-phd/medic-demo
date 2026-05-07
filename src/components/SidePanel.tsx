@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { parsePerfadomMetadata } from "@/lib/perfadom";
+import { parseAlerts, type SafetyAlert } from "@/lib/medical-rules";
 import { PerfadomModal } from "./PerfadomModal";
 
 type Patient = {
@@ -40,6 +41,7 @@ type Ordonnance = {
   status: "draft" | "pending_signature" | "signed" | "rejected" | string;
   type: "standard" | "perfadom" | string;
   metadataJson: string | null;
+  warningsJson: string | null;
   motif: string | null;
   notes: string | null;
   createdAt: string;
@@ -363,6 +365,7 @@ function OrdonnanceCard({
                 ↻ MAJ
               </span>
             )}
+            <SafetyBadge warningsJson={ord.warningsJson} />
           </div>
           <div className="text-sm font-medium text-slate-800 mt-0.5">
             {ord.patient.civilite} {ord.patient.prenom} {ord.patient.nom}
@@ -468,6 +471,8 @@ function OrdonnanceCard({
             </div>
           )}
 
+          <SafetyAlertsBanner warningsJson={ord.warningsJson} />
+
           {isPerfadom && (
             <PerfadomMiniSummary ord={ord} onOpen={onOpenPerfadom} />
           )}
@@ -531,6 +536,68 @@ function PerfadomMiniSummary({
       >
         📄 Voir le formulaire S3327
       </button>
+    </div>
+  );
+}
+
+// ----------------- Safety alerts -----------------
+
+const SEVERITY_STYLES: Record<string, { bg: string; text: string; icon: string }> = {
+  critical: { bg: "bg-red-50 border-red-300", text: "text-red-800", icon: "🚨" },
+  warning: { bg: "bg-amber-50 border-amber-300", text: "text-amber-900", icon: "⚠️" },
+  info: { bg: "bg-blue-50 border-blue-200", text: "text-blue-800", icon: "ℹ️" },
+};
+
+function SafetyBadge({ warningsJson }: { warningsJson: string | null }) {
+  const alerts = parseAlerts(warningsJson);
+  if (alerts.length === 0) return null;
+  const hasCritical = alerts.some((a) => a.severity === "critical");
+  const hasWarning = alerts.some((a) => a.severity === "warning");
+  const cls = hasCritical
+    ? "bg-red-100 text-red-800 border-red-300"
+    : hasWarning
+      ? "bg-amber-100 text-amber-800 border-amber-300"
+      : "bg-blue-100 text-blue-800 border-blue-200";
+  const icon = hasCritical ? "🚨" : hasWarning ? "⚠️" : "ℹ️";
+  return (
+    <span
+      className={`px-1.5 py-0.5 rounded text-[10px] border font-medium ${cls}`}
+      title={`${alerts.length} alerte${alerts.length > 1 ? "s" : ""}`}
+    >
+      {icon} {alerts.length}
+    </span>
+  );
+}
+
+function SafetyAlertsBanner({ warningsJson }: { warningsJson: string | null }) {
+  const alerts = parseAlerts(warningsJson);
+  if (alerts.length === 0) return null;
+  return (
+    <div className="space-y-1.5">
+      <div className="text-[10px] text-slate-400 uppercase tracking-wide font-medium">
+        Alertes de sécurité ({alerts.length})
+      </div>
+      <ul className="space-y-1">
+        {alerts.map((a: SafetyAlert, i) => {
+          const style = SEVERITY_STYLES[a.severity] ?? SEVERITY_STYLES.info;
+          return (
+            <li
+              key={i}
+              className={`border rounded p-1.5 text-[11px] ${style.bg} ${style.text}`}
+            >
+              <div className="font-medium flex items-baseline gap-1">
+                <span>{style.icon}</span>
+                <span className="uppercase text-[9px] tracking-wide opacity-80">
+                  {a.severity}
+                </span>
+                <span>·</span>
+                <span>{a.rule}</span>
+              </div>
+              <div className="mt-0.5 leading-snug">{a.message}</div>
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
 }

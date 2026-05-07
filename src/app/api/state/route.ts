@@ -14,6 +14,7 @@ export async function GET() {
         status: true,
         type: true,
         metadataJson: true,
+        warningsJson: true,
         motif: true,
         notes: true,
         createdAt: true,

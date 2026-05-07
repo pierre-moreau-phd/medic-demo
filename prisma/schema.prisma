@@ -116,6 +116,7 @@ model Ordonnance {
 
   type         String    @default("standard") // 'standard' | 'perfadom'
   metadataJson String?   // JSON sérialisé, schéma propre à chaque type
+  warningsJson String?   // JSON des alertes de sécurité (interactions, CI), calculées à la création
 
   motif       String?    // motif/contexte clinique libre
   notes       String?

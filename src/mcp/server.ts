@@ -10,6 +10,12 @@ import {
   type PerfadomMetadata,
   type PerfadomProduit,
 } from "../lib/perfadom.js";
+import {
+  evaluatePrescriptionSafety,
+  summarizeAlerts,
+  type MedicationRef,
+  type SafetyAlert,
+} from "../lib/medical-rules.js";
 
 const server = new McpServer({
   name: "medic-demo",
@@ -318,8 +324,89 @@ server.registerTool(
 );
 
 // =====================================================================
+// SAFETY HELPERS
+// =====================================================================
+
+/**
+ * Returns the active medication context of a patient: medications from
+ * signed ordonnances in the last 180 days. Used for interaction checks.
+ */
+async function getActiveMedications(patientId: string): Promise<MedicationRef[]> {
+  const since = new Date();
+  since.setDate(since.getDate() - 180);
+  const ordos = await prisma.ordonnance.findMany({
+    where: {
+      patientId,
+      status: "signed",
+      signedAt: { gte: since },
+    },
+    select: {
+      items: {
+        where: { type: "medication" },
+        select: {
+          medication: {
+            select: { id: true, dci: true, nomCommercial: true, atc: true },
+          },
+        },
+      },
+    },
+  });
+  const meds: MedicationRef[] = [];
+  for (const o of ordos) {
+    for (const it of o.items) {
+      if (it.medication) meds.push(it.medication);
+    }
+  }
+  return meds;
+}
+
+async function checkSafety(
+  patientId: string,
+  candidateMedicationIds: string[],
+): Promise<{ alerts: SafetyAlert[]; summary: string }> {
+  const patient = await prisma.patient.findUnique({
+    where: { id: patientId },
+    select: { dateNaissance: true, poidsKg: true },
+  });
+  if (!patient) return { alerts: [], summary: "Patient introuvable" };
+
+  const candidates = await prisma.medication.findMany({
+    where: { id: { in: candidateMedicationIds } },
+    select: { id: true, dci: true, nomCommercial: true, atc: true },
+  });
+  const existing = await getActiveMedications(patientId);
+
+  const alerts = evaluatePrescriptionSafety(candidates, existing, patient);
+  return { alerts, summary: summarizeAlerts(alerts) };
+}
+
+// =====================================================================
 // WRITE TOOLS — RBAC + audit log
 // =====================================================================
+
+// ----- check_prescription_safety -----
+server.registerTool(
+  "check_prescription_safety",
+  {
+    title: "Vérifier la sécurité d'une prescription (interactions + CI)",
+    description:
+      "Évalue les risques d'interactions médicamenteuses et de contre-indications pour un patient et une liste de médicaments candidats. Prend en compte les médicaments des ordonnances signées des 180 derniers jours. Retourne les alertes structurées (critical / warning / info) sans rien créer. Utile avant de proposer une ordonnance.",
+    inputSchema: {
+      patient_id: z.string(),
+      candidate_medication_ids: z
+        .array(z.string())
+        .describe("IDs des médicaments envisagés pour le brouillon"),
+    },
+  },
+  async ({ patient_id, candidate_medication_ids }) => {
+    const { alerts, summary } = await checkSafety(
+      patient_id,
+      candidate_medication_ids,
+    );
+    return txt({ summary, alertsCount: alerts.length, alerts });
+  },
+);
+
 
 // ----- create_patient -----
 server.registerTool(
@@ -589,6 +676,15 @@ server.registerTool(
         }
       }
 
+      // Safety check: compute alerts based on candidate medications + active context
+      const candidateMedIds = items
+        .filter((it) => it.type === "medication")
+        .map((it) => (it as { medication_id: string }).medication_id);
+      const { alerts, summary: safetySummary } = await checkSafety(
+        patient_id,
+        candidateMedIds,
+      );
+
       const ord = await prisma.ordonnance.create({
         data: {
           patientId: patient_id,
@@ -596,6 +692,7 @@ server.registerTool(
           status: "draft",
           motif,
           notes,
+          warningsJson: alerts.length > 0 ? JSON.stringify(alerts) : null,
           items: {
             create: items.map((it) =>
               it.type === "machine"
@@ -631,9 +728,18 @@ server.registerTool(
         role: demandeur.role,
         tool: "create_ordonnance_draft",
         args,
-        result: { id: ord.id, status: ord.status, itemCount: ord.items.length },
+        result: {
+          id: ord.id,
+          status: ord.status,
+          itemCount: ord.items.length,
+          safetyAlerts: alerts.length,
+        },
       });
-      return txt({ ok: true, ordonnance: ord });
+      return txt({
+        ok: true,
+        ordonnance: ord,
+        safetyCheck: { summary: safetySummary, alerts },
+      });
     } catch (e) {
       if (e instanceof RbacError) {
         await logAudit({
@@ -1372,4 +1478,4 @@ server.registerTool(
 
 const transport = new StdioServerTransport();
 await server.connect(transport);
-console.error("[medic-demo MCP] server ready (stdio) — 14 tools registered");
+console.error("[medic-demo MCP] server ready (stdio) — 15 tools registered");
