@@ -9,6 +9,23 @@ body {
   height: 100%;
 }
 
+@keyframes stock-flash {
+  0% { background-color: rgb(254 242 242); color: rgb(153 27 27); }
+  30% { background-color: rgb(220 252 231); color: rgb(22 101 52); }
+  100% { background-color: var(--stock-end-bg, rgb(220 252 231)); color: var(--stock-end-fg, rgb(22 101 52)); }
+}
+.stock-flash {
+  animation: stock-flash 1.5s ease-out;
+}
+
+@keyframes status-flash {
+  0%, 30% { box-shadow: 0 0 0 2px rgb(16 185 129 / 0.6); }
+  100% { box-shadow: 0 0 0 0px rgb(16 185 129 / 0); }
+}
+.status-flash {
+  animation: status-flash 2.4s ease-out;
+}
+
 @media print {
   @page {
     size: A4;

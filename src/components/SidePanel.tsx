@@ -85,14 +85,28 @@ export function SidePanel({ refreshKey }: { refreshKey: number }) {
   const [tab, setTab] = useState<TabId>("ordonnances");
   const [state, setState] = useState<State | null>(null);
   const [loading, setLoading] = useState(false);
-  const [previousIds, setPreviousIds] = useState<{
-    ordo: Set<string>;
-    audit: Set<string>;
-  }>({ ordo: new Set(), audit: new Set() });
-  const [highlightIds, setHighlightIds] = useState<{
-    ordo: Set<string>;
-    audit: Set<string>;
-  }>({ ordo: new Set(), audit: new Set() });
+  const [previousState, setPreviousState] = useState<{
+    ordoIds: Set<string>;
+    ordoStatuses: Map<string, string>;
+    auditIds: Set<string>;
+    stocks: Map<string, number>;
+  }>({
+    ordoIds: new Set(),
+    ordoStatuses: new Map(),
+    auditIds: new Set(),
+    stocks: new Map(),
+  });
+  const [highlights, setHighlights] = useState<{
+    newOrdo: Set<string>;
+    statusChangedOrdo: Set<string>;
+    newAudit: Set<string>;
+    changedStock: Set<string>;
+  }>({
+    newOrdo: new Set(),
+    statusChangedOrdo: new Set(),
+    newAudit: new Set(),
+    changedStock: new Set(),
+  });
 
   const fetchState = useCallback(async () => {
     setLoading(true);
@@ -101,33 +115,59 @@ export function SidePanel({ refreshKey }: { refreshKey: number }) {
       const data: State = await r.json();
       setState((prev) => {
         if (prev) {
-          // Detect new ones
           const newOrdo = new Set(
             data.ordonnances
-              .filter((o) => !previousIds.ordo.has(o.id))
+              .filter((o) => !previousState.ordoIds.has(o.id))
+              .map((o) => o.id),
+          );
+          const statusChanged = new Set(
+            data.ordonnances
+              .filter((o) => {
+                const prevStatus = previousState.ordoStatuses.get(o.id);
+                return prevStatus !== undefined && prevStatus !== o.status;
+              })
               .map((o) => o.id),
           );
           const newAudit = new Set(
             data.audit
-              .filter((a) => !previousIds.audit.has(a.id))
+              .filter((a) => !previousState.auditIds.has(a.id))
               .map((a) => a.id),
           );
-          setHighlightIds({ ordo: newOrdo, audit: newAudit });
-          // Clear highlight after 3s
+          const changedStock = new Set(
+            data.machines
+              .filter((m) => {
+                const prevStock = previousState.stocks.get(m.id);
+                return prevStock !== undefined && prevStock !== m.stock;
+              })
+              .map((m) => m.id),
+          );
+          setHighlights({
+            newOrdo,
+            statusChangedOrdo: statusChanged,
+            newAudit,
+            changedStock,
+          });
           setTimeout(() => {
-            setHighlightIds({ ordo: new Set(), audit: new Set() });
+            setHighlights({
+              newOrdo: new Set(),
+              statusChangedOrdo: new Set(),
+              newAudit: new Set(),
+              changedStock: new Set(),
+            });
           }, 3000);
         }
         return data;
       });
-      setPreviousIds({
-        ordo: new Set(data.ordonnances.map((o) => o.id)),
-        audit: new Set(data.audit.map((a) => a.id)),
+      setPreviousState({
+        ordoIds: new Set(data.ordonnances.map((o) => o.id)),
+        ordoStatuses: new Map(data.ordonnances.map((o) => [o.id, o.status])),
+        auditIds: new Set(data.audit.map((a) => a.id)),
+        stocks: new Map(data.machines.map((m) => [m.id, m.stock])),
       });
     } finally {
       setLoading(false);
     }
-  }, [previousIds]);
+  }, [previousState]);
 
   useEffect(() => {
     void fetchState();
@@ -174,12 +214,16 @@ export function SidePanel({ refreshKey }: { refreshKey: number }) {
         ) : tab === "ordonnances" ? (
           <OrdonnancesView
             ordonnances={state.ordonnances}
-            highlightIds={highlightIds.ordo}
+            highlightIds={highlights.newOrdo}
+            statusChangedIds={highlights.statusChangedOrdo}
           />
         ) : tab === "stock" ? (
-          <StockView machines={state.machines} />
+          <StockView
+            machines={state.machines}
+            changedIds={highlights.changedStock}
+          />
         ) : (
-          <AuditView audit={state.audit} highlightIds={highlightIds.audit} />
+          <AuditView audit={state.audit} highlightIds={highlights.newAudit} />
         )}
       </div>
     </div>
@@ -205,9 +249,11 @@ const STATUS_LABEL: Record<string, string> = {
 function OrdonnancesView({
   ordonnances,
   highlightIds,
+  statusChangedIds = new Set<string>(),
 }: {
   ordonnances: Ordonnance[];
   highlightIds: Set<string>;
+  statusChangedIds?: Set<string>;
 }) {
   const [perfadomOpen, setPerfadomOpen] = useState<string | null>(null);
   const openOrd = perfadomOpen
@@ -230,6 +276,7 @@ function OrdonnancesView({
             key={o.id}
             ord={o}
             highlight={highlightIds.has(o.id)}
+            statusChanged={statusChangedIds.has(o.id)}
             onOpenPerfadom={() => setPerfadomOpen(o.id)}
           />
         ))}
@@ -265,17 +312,19 @@ function calcAge(iso: string): number {
 function OrdonnanceCard({
   ord,
   highlight,
+  statusChanged,
   onOpenPerfadom,
 }: {
   ord: Ordonnance;
   highlight: boolean;
+  statusChanged: boolean;
   onOpenPerfadom: () => void;
 }) {
-  const [open, setOpen] = useState(highlight);
+  const [open, setOpen] = useState(highlight || statusChanged);
   const isPerfadom = ord.type === "perfadom";
   return (
     <div
-      className={`border rounded-md transition ${
+      className={`border rounded-md transition ${statusChanged ? "status-flash" : ""} ${
         highlight
           ? "border-emerald-400 bg-emerald-50/40 shadow-sm"
           : isPerfadom
@@ -307,6 +356,11 @@ function OrdonnanceCard({
             {highlight && (
               <span className="text-[10px] text-emerald-700 font-medium">
                 ⊕ NOUVEAU
+              </span>
+            )}
+            {statusChanged && !highlight && (
+              <span className="text-[10px] text-emerald-700 font-medium">
+                ↻ MAJ
               </span>
             )}
           </div>
@@ -491,7 +545,13 @@ const TYPE_LABEL: Record<string, string> = {
   nutrition_enterale: "Nutrition entérale",
 };
 
-function StockView({ machines }: { machines: Machine[] }) {
+function StockView({
+  machines,
+  changedIds = new Set<string>(),
+}: {
+  machines: Machine[];
+  changedIds?: Set<string>;
+}) {
   const grouped: Record<string, Machine[]> = {};
   for (const m of machines) {
     grouped[m.type] = grouped[m.type] ?? [];
@@ -519,7 +579,7 @@ function StockView({ machines }: { machines: Machine[] }) {
                     {m.taille && ` · ${m.taille}`}
                   </div>
                 </div>
-                <StockBadge stock={m.stock} />
+                <StockBadge stock={m.stock} flashing={changedIds.has(m.id)} />
               </div>
             ))}
           </div>
@@ -529,7 +589,13 @@ function StockView({ machines }: { machines: Machine[] }) {
   );
 }
 
-function StockBadge({ stock }: { stock: number }) {
+function StockBadge({
+  stock,
+  flashing = false,
+}: {
+  stock: number;
+  flashing?: boolean;
+}) {
   const cls =
     stock === 0
       ? "bg-red-100 text-red-700 border-red-200"
@@ -538,7 +604,9 @@ function StockBadge({ stock }: { stock: number }) {
       : "bg-emerald-100 text-emerald-700 border-emerald-200";
   return (
     <span
-      className={`text-xs font-mono font-medium tabular-nums px-2 py-0.5 rounded border ${cls} min-w-[2.5rem] text-center`}
+      className={`text-xs font-mono font-medium tabular-nums px-2 py-0.5 rounded border ${cls} min-w-[2.5rem] text-center ${
+        flashing ? "stock-flash" : ""
+      }`}
     >
       {stock}
     </span>

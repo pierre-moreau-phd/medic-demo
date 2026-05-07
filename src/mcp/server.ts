@@ -321,6 +321,190 @@ server.registerTool(
 // WRITE TOOLS — RBAC + audit log
 // =====================================================================
 
+// ----- create_patient -----
+server.registerTool(
+  "create_patient",
+  {
+    title: "Créer un nouveau patient",
+    description:
+      "Crée un dossier patient à la volée pendant le chat. Réservé aux médecins, IDE et admins PSAD. Seuls civilité, nom, prénom et date de naissance sont obligatoires — le reste peut être complété après.",
+    inputSchema: {
+      caller_id: z.string().describe("ID de l'utilisateur qui crée le patient"),
+      civilite: z.enum(["M.", "Mme", "Mx"]),
+      nom: z.string().describe("Nom de famille (en majuscules par convention)"),
+      prenom: z.string(),
+      dateNaissance: z.string().describe("Date ISO YYYY-MM-DD"),
+      poidsKg: z.number().optional(),
+      tailleCm: z.number().int().optional(),
+      telephoneMobile: z.string().optional(),
+      email: z.string().optional(),
+      adresse: z.string().optional(),
+      ville: z.string().optional(),
+      codePostal: z.string().optional(),
+      groupeSanguin: z.string().optional(),
+    },
+  },
+  async (args) => {
+    const { caller_id, ...patientData } = args;
+    try {
+      const caller = await requireUserWithRole(caller_id, [
+        "medecin",
+        "ide",
+        "psad_admin",
+      ]);
+      const patient = await prisma.patient.create({
+        data: {
+          ...patientData,
+          dateNaissance: new Date(patientData.dateNaissance),
+        },
+      });
+      await logAudit({
+        userId: caller.id,
+        role: caller.role,
+        tool: "create_patient",
+        args,
+        result: {
+          id: patient.id,
+          nom: patient.nom,
+          prenom: patient.prenom,
+        },
+      });
+      return txt({ ok: true, patient });
+    } catch (e) {
+      if (e instanceof RbacError) {
+        await logAudit({
+          userId: caller_id,
+          tool: "create_patient",
+          args,
+          status: "denied",
+          errorMsg: e.message,
+        });
+        return errTxt(e.message);
+      }
+      throw e;
+    }
+  },
+);
+
+// ----- duplicate_ordonnance (renouvellement) -----
+server.registerTool(
+  "duplicate_ordonnance",
+  {
+    title: "Renouveler / dupliquer une ordonnance",
+    description:
+      "Crée un nouveau brouillon en dupliquant une ordonnance existante (standard ou PERFADOM). Items et metadata sont copiés à l'identique. Pour PERFADOM, la date de début de cure peut être mise à jour. Le snapshot prescripteur est réinitialisé (sera rempli au prochain signing).",
+    inputSchema: {
+      source_ordonnance_id: z.string(),
+      demandeur_id: z.string().describe("ID du demandeur du renouvellement"),
+      new_date_debut_cure: z
+        .string()
+        .optional()
+        .describe(
+          "ISO YYYY-MM-DD : nouvelle date de début appliquée à tous les produits PERFADOM. Par défaut : ne change pas.",
+        ),
+      notes: z.string().optional(),
+    },
+  },
+  async (args) => {
+    const { source_ordonnance_id, demandeur_id, new_date_debut_cure, notes } =
+      args;
+    try {
+      const demandeur = await requireUserWithRole(demandeur_id, [
+        "medecin",
+        "ide",
+      ]);
+      const source = await prisma.ordonnance.findUnique({
+        where: { id: source_ordonnance_id },
+        include: { items: true },
+      });
+      if (!source) return errTxt(`Ordonnance ${source_ordonnance_id} introuvable`);
+
+      let newMetadataJson = source.metadataJson;
+      if (source.type === "perfadom" && source.metadataJson) {
+        const meta = parsePerfadomMetadata(source.metadataJson);
+        if (meta) {
+          if (new_date_debut_cure) {
+            meta.produits = meta.produits.map((p) => ({
+              ...p,
+              dateDebutCure: new_date_debut_cure,
+            }));
+          }
+          // Reset prescripteur snapshot — will be filled at next signing
+          meta.prescripteur = undefined;
+          // Mark as renewal (initiation = false)
+          meta.initiation = false;
+          newMetadataJson = JSON.stringify(meta);
+        }
+      }
+
+      const newOrd = await prisma.ordonnance.create({
+        data: {
+          patientId: source.patientId,
+          demandeurId: demandeur_id,
+          status: "draft",
+          type: source.type,
+          metadataJson: newMetadataJson,
+          motif: source.motif
+            ? `[Renouv.] ${source.motif}`
+            : `Renouvellement de ${source.id.slice(-8)}`,
+          notes: notes ?? `Renouvellement de l'ordonnance ${source.id.slice(-8)}`,
+          items: {
+            create: source.items.map((item) => ({
+              type: item.type,
+              machineId: item.machineId,
+              medicationId: item.medicationId,
+              quantite: item.quantite,
+              dureeJours: item.dureeJours,
+              posologie: item.posologie,
+              notes: item.notes,
+            })),
+          },
+        },
+        include: {
+          patient: { select: { civilite: true, nom: true, prenom: true } },
+          demandeur: {
+            select: { civilite: true, nom: true, prenom: true, role: true },
+          },
+          items: {
+            include: { machine: { select: { modele: true } } },
+          },
+        },
+      });
+
+      await logAudit({
+        userId: demandeur.id,
+        role: demandeur.role,
+        tool: "duplicate_ordonnance",
+        args,
+        result: {
+          id: newOrd.id,
+          source_id: source.id,
+          type: newOrd.type,
+        },
+      });
+      return txt({
+        ok: true,
+        ordonnance: newOrd,
+        source_id: source.id,
+        message: `Brouillon créé à partir de ${source.id.slice(-8)}`,
+      });
+    } catch (e) {
+      if (e instanceof RbacError) {
+        await logAudit({
+          userId: demandeur_id,
+          tool: "duplicate_ordonnance",
+          args,
+          status: "denied",
+          errorMsg: e.message,
+        });
+        return errTxt(e.message);
+      }
+      throw e;
+    }
+  },
+);
+
+
 const itemSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("machine"),
@@ -1188,4 +1372,4 @@ server.registerTool(
 
 const transport = new StdioServerTransport();
 await server.connect(transport);
-console.error("[medic-demo MCP] server ready (stdio) — 12 tools registered");
+console.error("[medic-demo MCP] server ready (stdio) — 14 tools registered");
