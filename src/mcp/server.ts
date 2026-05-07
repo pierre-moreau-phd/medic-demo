@@ -4,6 +4,11 @@ import { z } from "zod";
 import { prisma } from "../lib/db.js";
 import { requireUserWithRole, RbacError } from "../lib/rbac.js";
 import { logAudit } from "../lib/audit.js";
+import {
+  computeNbPerfusionsTotal,
+  type PerfadomMetadata,
+  type PerfadomProduit,
+} from "../lib/perfadom.js";
 
 const server = new McpServer({
   name: "medic-demo",
@@ -460,6 +465,226 @@ server.registerTool(
   },
 );
 
+// ----- create_perfadom_ordonnance -----
+
+const perfadomVoieAbord = z.enum([
+  "vc_chambre_implantable",
+  "vc_catheter_central",
+  "vc_picc",
+  "peri_nerveuse",
+  "v_peripherique",
+  "sous_cutanee",
+]);
+const perfadomModeAdmin = z.enum([
+  "gravite",
+  "diffuseur",
+  "systeme_actif_ambulatoire",
+  "systeme_actif_fixe",
+]);
+const perfadomDestinataire = z.enum([
+  "patient",
+  "pharmacien_ville",
+  "prestataire",
+  "ide_liberal",
+  "had",
+]);
+const perfadomEntretien = z.enum(["vc_sauf_picc", "picc", "aucun"]);
+
+const perfadomProduitSchema = z.object({
+  denomination: z
+    .string()
+    .describe(
+      "Texte libre du produit + dosage + posologie (ex: 'BIONOLYTE G5%, 500ml 2 fois par jour')",
+    ),
+  voieAbord: perfadomVoieAbord.describe("Voie d'abord (cocher une seule)"),
+  modeAdmin: perfadomModeAdmin.describe("Mode d'administration (cocher un seul)"),
+  remplissageEtablissement: z.boolean().optional(),
+  transfuseur: z.boolean().optional(),
+  dureeAdminHeures: z
+    .number()
+    .int()
+    .min(0)
+    .optional()
+    .describe("Durée d'administration d'une perfusion (heures)"),
+  dureeAdminMinutes: z.number().int().min(0).max(59).optional(),
+  nbPerfusionsTotal: z
+    .number()
+    .int()
+    .min(1)
+    .optional()
+    .describe(
+      "Si non fourni, calculé = frequenceParJour × dureeCureJours × (renouvellements+1)",
+    ),
+  frequenceParJour: z.number().int().min(1),
+  dateDebutCure: z
+    .string()
+    .describe("Date ISO YYYY-MM-DD de début de cure"),
+  dureeCureJours: z.number().int().min(1),
+  renouvellements: z
+    .number()
+    .int()
+    .min(0)
+    .optional()
+    .describe("Nombre de renouvellements (0 = pas de renouvellement)"),
+  entretienIntercure: perfadomEntretien.optional(),
+  perfuserSeul: z.boolean().optional(),
+});
+
+server.registerTool(
+  "create_perfadom_ordonnance",
+  {
+    title: "Créer une ordonnance PERFADOM (perfusion à domicile)",
+    description:
+      "Crée une ordonnance au format PERFADOM (formulaire S3327). À utiliser pour toute perfusion à domicile : antibiothérapie IV, hydratation, NPAD, traitement injectable, etc. Le prescripteur (RPPS, téléphone) et l'établissement (raison sociale, FINESS, adresse) sont remplis automatiquement depuis le contexte du demandeur. Si nbPerfusionsTotal n'est pas précisé, il est calculé automatiquement.",
+    inputSchema: {
+      patient_id: z.string(),
+      demandeur_id: z.string().describe("ID du demandeur (médecin ou IDE)"),
+      initiation: z
+        .boolean()
+        .describe("true = initiation d'une perfusion, false = renouvellement / modification"),
+      destinataires: z
+        .array(perfadomDestinataire)
+        .min(1)
+        .describe(
+          "Cocher les destinataires : 'patient' (1), 'pharmacien_ville' (2.1), 'prestataire' (2.2), 'ide_liberal' (2.3), 'had' (3). Pour une perfusion en ville cocher au minimum patient + pharmacien_ville + prestataire + ide_liberal.",
+        ),
+      produits: z
+        .array(perfadomProduitSchema)
+        .min(1)
+        .describe("Liste des produits à perfuser (1 ou plusieurs cures)"),
+      curePerfNpad: z
+        .object({
+          beneficie26Semaines: z.boolean(),
+          cureEnCours: z.boolean(),
+        })
+        .optional()
+        .describe(
+          "Cure de perfusion / NPAD dans les 26 dernières semaines + en cours actuellement",
+        ),
+      notes: z.string().optional(),
+    },
+  },
+  async (args) => {
+    const { patient_id, demandeur_id, initiation, destinataires, produits, curePerfNpad, notes } =
+      args;
+    try {
+      const demandeur = await requireUserWithRole(demandeur_id, [
+        "medecin",
+        "ide",
+      ]);
+      const patient = await prisma.patient.findUnique({
+        where: { id: patient_id },
+      });
+      if (!patient) {
+        await logAudit({
+          userId: demandeur.id,
+          role: demandeur.role,
+          tool: "create_perfadom_ordonnance",
+          args,
+          status: "error",
+          errorMsg: "Patient introuvable",
+        });
+        return errTxt(`Patient ${patient_id} introuvable`);
+      }
+
+      const fullDemandeur = await prisma.user.findUnique({
+        where: { id: demandeur.id },
+        include: { etablissement: true },
+      });
+
+      const prescripteur =
+        demandeur.role === "medecin" && fullDemandeur
+          ? {
+              civilite: fullDemandeur.civilite,
+              nom: fullDemandeur.nom,
+              prenom: fullDemandeur.prenom,
+              rpps: fullDemandeur.rppsFictif,
+              telephone: fullDemandeur.telephone,
+            }
+          : undefined;
+
+      const etablissement = fullDemandeur?.etablissement
+        ? {
+            raisonSociale: fullDemandeur.etablissement.raisonSociale,
+            adresse: fullDemandeur.etablissement.adresse,
+            ville: fullDemandeur.etablissement.ville,
+            codePostal: fullDemandeur.etablissement.codePostal,
+            finess: fullDemandeur.etablissement.finess,
+            numAm: fullDemandeur.etablissement.numAm,
+          }
+        : undefined;
+
+      const enrichedProduits: PerfadomProduit[] = produits.map((p) => ({
+        ...p,
+        nbPerfusionsTotal:
+          p.nbPerfusionsTotal ??
+          computeNbPerfusionsTotal(
+            p.frequenceParJour,
+            p.dureeCureJours,
+            p.renouvellements,
+          ),
+      }));
+
+      const metadata: PerfadomMetadata = {
+        initiation,
+        destinataires,
+        patient: {
+          poidsKg: patient.poidsKg,
+          enALD: false,
+        },
+        produits: enrichedProduits,
+        curePerfNpad,
+        prescripteur,
+        etablissement,
+      };
+
+      const ord = await prisma.ordonnance.create({
+        data: {
+          patientId: patient_id,
+          demandeurId: demandeur_id,
+          status: "draft",
+          type: "perfadom",
+          metadataJson: JSON.stringify(metadata),
+          motif: enrichedProduits.map((p) => p.denomination).join(" + "),
+          notes,
+        },
+        include: {
+          patient: { select: { civilite: true, nom: true, prenom: true } },
+          demandeur: {
+            select: { civilite: true, nom: true, prenom: true, role: true },
+          },
+        },
+      });
+
+      await logAudit({
+        userId: demandeur.id,
+        role: demandeur.role,
+        tool: "create_perfadom_ordonnance",
+        args,
+        result: {
+          id: ord.id,
+          status: ord.status,
+          type: ord.type,
+          produitsCount: enrichedProduits.length,
+        },
+      });
+      return txt({ ok: true, ordonnance: ord, metadata });
+    } catch (e) {
+      if (e instanceof RbacError) {
+        await logAudit({
+          userId: demandeur_id,
+          tool: "create_perfadom_ordonnance",
+          args,
+          status: "denied",
+          errorMsg: e.message,
+        });
+        return errTxt(e.message);
+      }
+      throw e;
+    }
+  },
+);
+
 server.registerTool(
   "request_signature",
   {
@@ -844,4 +1069,4 @@ server.registerTool(
 
 const transport = new StdioServerTransport();
 await server.connect(transport);
-console.error("[medic-demo MCP] server ready (stdio) — 11 tools registered");
+console.error("[medic-demo MCP] server ready (stdio) — 12 tools registered");

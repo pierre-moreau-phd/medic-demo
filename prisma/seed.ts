@@ -111,21 +111,73 @@ const MEDICATIONS: Array<{
   { nomCommercial: "Primperan", dci: "Métoclopramide", atc: "A03FA01", formeGalenique: "comprimé", dosageDefault: "10 mg" },
 ];
 
+const ETABLISSEMENTS: Array<{
+  key: "psad" | "chu";
+  type: string;
+  raisonSociale: string;
+  adresse: string;
+  ville: string;
+  codePostal: string;
+  finess: string;
+  numAm: string;
+  telephone: string;
+}> = [
+  {
+    key: "psad",
+    type: "PSAD",
+    raisonSociale: "PSAD Démo Picardie",
+    adresse: "12 rue de l'Exemple",
+    ville: "Amiens",
+    codePostal: "80000",
+    finess: "800012345",
+    numAm: "8000123456",
+    telephone: "0353010001",
+  },
+  {
+    key: "chu",
+    type: "hopital",
+    raisonSociale: "Hôpital Démo Picardie",
+    adresse: "10 avenue de l'Exemple",
+    ville: "Amiens",
+    codePostal: "80054",
+    finess: "800999001",
+    numAm: "8009990010",
+    telephone: "0353018000",
+  },
+];
+
 const USERS: Array<{
   role: string;
   civilite: string;
   nom: string;
   prenom: string;
   email: string;
+  telephone?: string;
   rppsFictif?: string;
   adeliFictif?: string;
   specialite?: string;
+  etablissement: "psad" | "chu";
 }> = [
-  { role: "medecin", civilite: "Dr.", nom: "Lefèvre", prenom: "Marie", email: "marie.lefevre@medic-demo.fr", rppsFictif: "10000111111", specialite: "Médecine générale" },
-  { role: "medecin", civilite: "Dr.", nom: "Petit", prenom: "Hugo", email: "hugo.petit@medic-demo.fr", rppsFictif: "10000222222", specialite: "Pneumologie" },
-  { role: "ide", civilite: "Mme", nom: "Dubois", prenom: "Sophie", email: "sophie.dubois@medic-demo.fr", adeliFictif: "807701111" },
-  { role: "ide", civilite: "Mme", nom: "Roux", prenom: "Camille", email: "camille.roux@medic-demo.fr", adeliFictif: "807702222" },
-  { role: "psad_admin", civilite: "M.", nom: "Garcia", prenom: "Jean-Luc", email: "jl.garcia@medic-demo.fr" },
+  { role: "medecin", civilite: "Dr.", nom: "Lefèvre", prenom: "Marie", email: "marie.lefevre@medic-demo.fr", telephone: "0353018001", rppsFictif: "10001234567", specialite: "Médecine générale", etablissement: "chu" },
+  { role: "medecin", civilite: "Dr.", nom: "Petit", prenom: "Hugo", email: "hugo.petit@medic-demo.fr", telephone: "0353018002", rppsFictif: "10001234568", specialite: "Pneumologie", etablissement: "chu" },
+  { role: "ide", civilite: "Mme", nom: "Dubois", prenom: "Sophie", email: "sophie.dubois@medic-demo.fr", telephone: "0353010010", adeliFictif: "807701111", etablissement: "psad" },
+  { role: "ide", civilite: "Mme", nom: "Roux", prenom: "Camille", email: "camille.roux@medic-demo.fr", telephone: "0353010011", adeliFictif: "807702222", etablissement: "psad" },
+  { role: "psad_admin", civilite: "M.", nom: "Garcia", prenom: "Jean-Luc", email: "jl.garcia@medic-demo.fr", telephone: "0353010099", etablissement: "psad" },
+];
+
+// Patients nommés (utilisés pour les scénarios démo précis : PERFADOM, etc.)
+const NAMED_PATIENTS: Array<{
+  civilite: string;
+  nom: string;
+  prenom: string;
+  dateNaissance: string;
+  poidsKg?: number;
+  ville: string;
+  codePostal: string;
+}> = [
+  { civilite: "M.", nom: "KERVAL", prenom: "Paul", dateNaissance: "1955-06-20", poidsKg: 78, ville: "Amiens", codePostal: "80000" },
+  { civilite: "Mme", nom: "BERNARD", prenom: "Hélène", dateNaissance: "1948-11-04", poidsKg: 62, ville: "Abbeville", codePostal: "80100" },
+  { civilite: "M.", nom: "MOREAU", prenom: "Lucien", dateNaissance: "1942-07-18", poidsKg: 71, ville: "Amiens", codePostal: "80000" },
 ];
 
 // --- Seed ---
@@ -138,22 +190,75 @@ async function main() {
   await prisma.medication.deleteMany();
   await prisma.machine.deleteMany();
   await prisma.user.deleteMany();
+  await prisma.etablissement.deleteMany();
   await prisma.patient.deleteMany();
 
-  // --- Users ---
+  // --- Établissements ---
+  console.log("🏥 Seed établissements...");
+  const etabs: Record<string, { id: string }> = {};
+  for (const e of ETABLISSEMENTS) {
+    const created = await prisma.etablissement.create({
+      data: {
+        type: e.type,
+        raisonSociale: e.raisonSociale,
+        adresse: e.adresse,
+        ville: e.ville,
+        codePostal: e.codePostal,
+        finess: e.finess,
+        numAm: e.numAm,
+        telephone: e.telephone,
+      },
+    });
+    etabs[e.key] = created;
+  }
+
+  // --- Users (rattachés aux établissements) ---
   console.log("👥 Seed users...");
   const users = await Promise.all(
     USERS.map((u) =>
       prisma.user.create({
-        data: { ...u, signaturePubKeyFake: u.role === "medecin" ? `fake-pubkey-${u.nom.toLowerCase()}` : null },
+        data: {
+          role: u.role,
+          civilite: u.civilite,
+          nom: u.nom,
+          prenom: u.prenom,
+          email: u.email,
+          telephone: u.telephone,
+          rppsFictif: u.rppsFictif,
+          adeliFictif: u.adeliFictif,
+          specialite: u.specialite,
+          signaturePubKeyFake:
+            u.role === "medecin" ? `fake-pubkey-${u.nom.toLowerCase()}` : null,
+          etablissementId: etabs[u.etablissement].id,
+        },
       })
     )
   );
   const medecins = users.filter((u) => u.role === "medecin");
   const ides = users.filter((u) => u.role === "ide");
 
-  // --- Patients ---
-  console.log("🧑 Seed 50 patients...");
+  // --- Patients nommés (scénarios démo précis) ---
+  console.log("🧑 Seed patients nommés...");
+  for (const p of NAMED_PATIENTS) {
+    await prisma.patient.create({
+      data: {
+        civilite: p.civilite,
+        nom: p.nom,
+        prenom: p.prenom,
+        dateNaissance: new Date(p.dateNaissance),
+        numeroSecuFictif: `${p.civilite === "Mme" ? "2" : "1"}${faker.string.numeric(12)}`,
+        telephoneMobile: `06${faker.string.numeric(8)}`,
+        adresse: faker.location.streetAddress(),
+        ville: p.ville,
+        codePostal: p.codePostal,
+        poidsKg: p.poidsKg,
+        tailleCm: faker.number.int({ min: 155, max: 190 }),
+      },
+    });
+  }
+
+  // --- Patients fictifs Faker ---
+  console.log("🧑 Seed 50 patients fictifs...");
   faker.seed(42);
   const civilites = ["M.", "Mme"];
   const groupes = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"];

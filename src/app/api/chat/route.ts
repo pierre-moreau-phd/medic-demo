@@ -30,7 +30,18 @@ export async function POST(req: NextRequest) {
       civilite: true,
       nom: true,
       prenom: true,
+      telephone: true,
+      rppsFictif: true,
+      adeliFictif: true,
       specialite: true,
+      etablissement: {
+        select: {
+          type: true,
+          raisonSociale: true,
+          ville: true,
+          finess: true,
+        },
+      },
     },
   });
   if (!user) {

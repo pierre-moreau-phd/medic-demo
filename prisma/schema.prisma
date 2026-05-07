@@ -42,15 +42,34 @@ model User {
   nom                 String
   prenom              String
   email               String   @unique
+  telephone           String?
   rppsFictif          String?  @unique
   adeliFictif         String?  @unique
   specialite          String?  // pour médecins
   signaturePubKeyFake String?
   createdAt           DateTime @default(now())
 
+  etablissementId     String?
+  etablissement       Etablissement? @relation(fields: [etablissementId], references: [id])
+
   ordonnancesDemandees Ordonnance[] @relation("Demandeur")
   ordonnancesSignees   Ordonnance[] @relation("Signataire")
   auditLogs            AuditLog[]
+}
+
+model Etablissement {
+  id            String   @id @default(cuid())
+  type          String   // 'PSAD' | 'hopital' | 'cabinet' | 'EHPAD' | 'HAD'
+  raisonSociale String
+  adresse       String
+  ville         String?
+  codePostal    String?
+  finess        String   @unique
+  numAm         String?
+  telephone     String?
+  createdAt     DateTime @default(now())
+
+  users         User[]
 }
 
 model Machine {
@@ -94,6 +113,9 @@ model Ordonnance {
   signerId    String?
 
   status      String     @default("draft") // 'draft' | 'pending_signature' | 'signed' | 'rejected'
+
+  type         String    @default("standard") // 'standard' | 'perfadom'
+  metadataJson String?   // JSON sérialisé, schéma propre à chaque type
 
   motif       String?    // motif/contexte clinique libre
   notes       String?

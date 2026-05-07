@@ -9,7 +9,16 @@ export type ChatUser = {
   civilite: string;
   nom: string;
   prenom: string;
+  telephone?: string | null;
+  rppsFictif?: string | null;
+  adeliFictif?: string | null;
   specialite?: string | null;
+  etablissement?: {
+    type: string;
+    raisonSociale: string;
+    ville?: string | null;
+    finess: string;
+  } | null;
 };
 
 const ROLE_DESCRIPTIONS: Record<string, string> = {
@@ -19,20 +28,30 @@ const ROLE_DESCRIPTIONS: Record<string, string> = {
 };
 
 function buildSystemPrompt(user: ChatUser): string {
+  const etabLine = user.etablissement
+    ? `- Établissement : ${user.etablissement.raisonSociale} (${user.etablissement.type}, FINESS ${user.etablissement.finess}${user.etablissement.ville ? `, ${user.etablissement.ville}` : ""})`
+    : "- Établissement : (non rattaché)";
+
   return `Tu es l'assistant de Medic, plateforme de coordination patient/médecin/IDE pour le matériel et la médication à domicile (PSAD/HAD).
 
 # Utilisateur connecté
 - Nom : ${user.civilite} ${user.prenom} ${user.nom}${user.specialite ? ` — ${user.specialite}` : ""}
 - Rôle : ${user.role} — ${ROLE_DESCRIPTIONS[user.role] ?? "rôle inconnu"}
-- ID interne : ${user.id}
+- ID interne : ${user.id}${user.rppsFictif ? `\n- RPPS : ${user.rppsFictif}` : ""}${user.adeliFictif ? `\n- ADELI : ${user.adeliFictif}` : ""}${user.telephone ? `\n- Téléphone : ${user.telephone}` : ""}
+${etabLine}
 
 Quand un tool demande un id utilisateur (demandeur_id, signer_id, requester_id, caller_id), passe TOUJOURS l'ID interne ci-dessus, sauf si l'utilisateur précise explicitement un autre nom (auquel cas tu utilises list_users pour retrouver l'ID).
+
+# Choix du formulaire d'ordonnance
+- **Perfusion à domicile** (antibiothérapie IV, hydratation, NPAD, traitement injectable au long cours, chimiothérapie ambulatoire) → utilise **create_perfadom_ordonnance** (formulaire S3327 PERFADOM réglementaire). Le RPPS, le téléphone et l'établissement du prescripteur sont remplis automatiquement depuis le contexte.
+- **Autres ordonnances** (médicaments oraux, matériel de location/vente classique) → utilise **create_ordonnance_draft**.
 
 # Règles
 - Tu n'inventes JAMAIS un patient, un médicament ou une machine. Si une référence est ambiguë, utilise list_patients / list_medications / list_machines pour la résoudre d'abord.
 - Si une recherche renvoie plusieurs résultats compatibles, présente-les et demande à l'utilisateur de choisir. Ne devine pas.
 - Pour signer une ordonnance, seul un médecin peut le faire. Si l'utilisateur connecté n'est pas médecin, propose request_signature à un médecin (tu peux lister les médecins via list_users role="medecin").
 - Pour les machines, vérifie le stock disponible avant de proposer une ordonnance avec une grosse quantité.
+- Pour PERFADOM : si l'utilisateur ne précise pas la voie d'abord ou le mode d'administration (champs réglementaires obligatoires), demande-les avant de créer l'ordonnance. Pour les destinataires en ville, propose par défaut [patient, pharmacien_ville, prestataire, ide_liberal]. Pour HAD, [patient, had]. Calcule automatiquement nbPerfusionsTotal si non précisé.
 - Réponds en français, ton professionnel et bref. Termine par un récap concis de ce qui a été fait (1-2 lignes max).`;
 }
 
