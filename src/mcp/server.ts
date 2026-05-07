@@ -202,29 +202,112 @@ server.registerTool(
   },
 );
 
+// Lowercase + strip diacritics + collapse µ→u so that "paracétamol" matches
+// "paracetamol" and "µg" matches "ug" / "mcg".
+function normalize(s: string): string {
+  return s
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .replace(/µ/g, "u");
+}
+
+// Normalize a token like "1g" / "500mg" / "100µg" / "100mcg" / "1 g"
+// into all equivalent textual variants so that "1g" can match "1000 mg".
+function dosageVariants(token: string): string[] {
+  const m = token.match(/^(\d+(?:[.,]\d+)?)\s*(g|mg|µg|ug|mcg|ml|l|ui)$/i);
+  if (!m) return [token];
+
+  const value = parseFloat(m[1].replace(",", "."));
+  const unit = m[2].toLowerCase().replace(/^(ug|mcg)$/, "µg");
+
+  const variants = new Set<string>([token]);
+
+  // Mass conversions g <-> mg <-> µg
+  if (unit === "g" || unit === "mg" || unit === "µg") {
+    const mg = unit === "g" ? value * 1000 : unit === "mg" ? value : value / 1000;
+    const fmt = (n: number) => {
+      if (n % 1 === 0) return n.toString();
+      return n.toFixed(4).replace(/\.?0+$/, "");
+    };
+    for (const [v, u] of [
+      [mg / 1000, "g"],
+      [mg, "mg"],
+      [mg * 1000, "µg"],
+    ] as const) {
+      variants.add(`${fmt(v)}${u}`);
+      variants.add(`${fmt(v)} ${u}`);
+    }
+  }
+
+  // Volume conversions ml <-> l
+  if (unit === "ml" || unit === "l") {
+    const ml = unit === "l" ? value * 1000 : value;
+    const fmt = (n: number) => (n % 1 === 0 ? n.toString() : n.toString());
+    for (const [v, u] of [
+      [ml / 1000, "l"],
+      [ml, "ml"],
+    ] as const) {
+      variants.add(`${fmt(v)}${u}`);
+      variants.add(`${fmt(v)} ${u}`);
+    }
+  }
+
+  return [...variants];
+}
+
 server.registerTool(
   "list_medications",
   {
     title: "Rechercher dans le référentiel médicament",
-    description: "Recherche par nom commercial, DCI ou code ATC.",
+    description:
+      "Recherche par nom commercial, DCI, code ATC, dosage ou forme galénique. Tolérante : plusieurs mots (chaque mot doit matcher quelque part), et conversions d'unités automatiques (1g ↔ 1000mg ↔ 1000000µg, 1l ↔ 1000ml).",
     inputSchema: {
-      query: z.string().describe("Texte à chercher"),
+      query: z
+        .string()
+        .describe(
+          "Texte libre — ex. 'Doliprane 1g', 'paracetamol 500', 'ventoline', 'R03AC02'.",
+        ),
       limit: z.number().int().min(1).max(50).optional(),
     },
   },
   async ({ query, limit }) => {
-    const meds = await prisma.medication.findMany({
-      where: {
-        OR: [
-          { nomCommercial: { contains: query } },
-          { dci: { contains: query } },
-          { atc: { contains: query } },
-        ],
-      },
-      take: limit ?? 20,
+    const tokens = query
+      .toLowerCase()
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    if (tokens.length === 0) {
+      return txt({ count: 0, medications: [] });
+    }
+
+    // Small referential (~50 entries) — load all then filter in memory
+    // for smart token + unit-conversion matching.
+    const all = await prisma.medication.findMany({
       orderBy: { nomCommercial: "asc" },
     });
-    return txt({ count: meds.length, medications: meds });
+
+    const matches = all.filter((med) => {
+      const blob = normalize(
+        [
+          med.nomCommercial,
+          med.dci,
+          med.atc ?? "",
+          med.dosageDefault ?? "",
+          med.formeGalenique ?? "",
+        ].join(" "),
+      );
+
+      return tokens.every((token) => {
+        const variants = dosageVariants(token);
+        return variants.some((v) => blob.includes(normalize(v)));
+      });
+    });
+
+    return txt({
+      count: matches.length,
+      medications: matches.slice(0, limit ?? 20),
+    });
   },
 );
 
