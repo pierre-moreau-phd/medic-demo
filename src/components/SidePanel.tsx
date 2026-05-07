@@ -351,7 +351,7 @@ function OrdonnanceCard({
             </div>
           </div>
 
-          {ord.items.length > 0 && (
+          {ord.items.length > 0 && !isPerfadom && (
             <div>
               <div className="text-[10px] text-slate-400 uppercase tracking-wide mb-1">
                 {ord.items.length} item{ord.items.length > 1 ? "s" : ""}
@@ -453,6 +453,24 @@ function PerfadomMiniSummary({
           </li>
         ))}
       </ul>
+      {ord.items.length > 0 && (
+        <div className="border-t border-indigo-100 pt-1.5">
+          <div className="text-[10px] text-slate-500 uppercase tracking-wide font-medium mb-1">
+            Matériel à dispenser
+            {ord.status !== "signed" ? " (à la signature)" : ""}
+          </div>
+          <ul className="space-y-0.5">
+            {ord.items
+              .filter((it) => it.type === "machine" && it.machine)
+              .map((it) => (
+                <li key={it.id} className="text-[11px] text-slate-700 flex justify-between gap-2">
+                  <span className="truncate">{it.machine?.modele}</span>
+                  <span className="font-mono tabular-nums text-slate-500">×{it.quantite}</span>
+                </li>
+              ))}
+          </ul>
+        </div>
+      )}
       <button
         onClick={onOpen}
         className="w-full text-[11px] py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded font-medium transition"

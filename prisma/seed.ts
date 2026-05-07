@@ -34,6 +34,10 @@ const MACHINES: Array<{
   { type: "perfusion", modele: "Pompe SapphireH100", marque: "Eitan Medical", description: "Pompe à perfusion ambulatoire multi-thérapie", codeLPPRfictif: "1196071" },
   { type: "perfusion", modele: "Pompe Bodyguard 575", marque: "Caesarea Medical", description: "Pompe à perfusion volumétrique", codeLPPRfictif: "1196071" },
   { type: "perfusion", modele: "Cathéter PICC", marque: "BD", description: "Cathéter veineux central inséré périphériquement", codeLPPRfictif: "1196071" },
+  { type: "perfusion", modele: "Diffuseur Easypump 100 ml", marque: "B. Braun", description: "Diffuseur élastomérique jetable, débit fixe, ambulatoire", codeLPPRfictif: "1196072" },
+  { type: "perfusion", modele: "Diffuseur Easypump 275 ml", marque: "B. Braun", description: "Diffuseur élastomérique jetable, gros volume, ambulatoire", codeLPPRfictif: "1196072" },
+  { type: "perfusion", modele: "Chambre implantable Port-A-Cath", marque: "Smiths Medical", description: "Site implantable veineux pour perfusions répétées", codeLPPRfictif: "1190063" },
+  { type: "perfusion", modele: "Cathéter veineux central", marque: "Arrow", description: "Cathéter veineux central tunnélisé", codeLPPRfictif: "1196070" },
   // Dialyse
   { type: "dialyse", modele: "HomeChoice Claria", marque: "Baxter", description: "Cycleur de dialyse péritonéale automatisée", codeLPPRfictif: "1199031" },
   { type: "dialyse", modele: "Stay Safe", marque: "Fresenius Medical Care", description: "Système dialyse péritonéale continue ambulatoire", codeLPPRfictif: "1199031" },
@@ -291,13 +295,17 @@ async function main() {
   );
 
   // --- Machines ---
+  // Stock calibré : consommables (diffuseurs, tubulures) → bcp ; durables
+  // (CPAP, pompes, cathéters) → moins.
   console.log("🛠️  Seed machines...");
   const machinesCreated = await Promise.all(
-    MACHINES.map((m) =>
-      prisma.machine.create({
-        data: { ...m, stock: faker.number.int({ min: 0, max: 50 }) },
-      })
-    )
+    MACHINES.map((m) => {
+      const isConsommable = m.modele.startsWith("Diffuseur");
+      const stock = isConsommable
+        ? faker.number.int({ min: 80, max: 250 })
+        : faker.number.int({ min: 0, max: 40 });
+      return prisma.machine.create({ data: { ...m, stock } });
+    })
   );
 
   // --- Medications ---

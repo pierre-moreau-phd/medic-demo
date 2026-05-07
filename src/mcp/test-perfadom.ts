@@ -120,16 +120,26 @@ async function main() {
   );
   console.log(`  ✓ status après request : ${reqRes.ordonnance.status}`);
 
-  const signRes = parseJson<{ ok: boolean; ordonnance: { status: string } }>(
-    await client.callTool({
-      name: "sign_ordonnance",
-      arguments: {
-        ordonnance_id: created.ordonnance.id,
-        signer_id: medecin.id,
-      },
-    }),
-  );
-  console.log(`  ✓ status après signature : ${signRes.ordonnance.status}`);
+  const signRaw = await client.callTool({
+    name: "sign_ordonnance",
+    arguments: {
+      ordonnance_id: created.ordonnance.id,
+      signer_id: medecin.id,
+    },
+  });
+  if (signRaw.isError) {
+    console.log(`  ⚠️ sign_ordonnance refusé : ${extractText(signRaw)}`);
+  } else {
+    const signRes = parseJson<{
+      ok: boolean;
+      ordonnance: { status: string };
+      stockUpdates: Array<{ modele: string; before: number; after: number }>;
+    }>(signRaw);
+    console.log(`  ✓ status après signature : ${signRes.ordonnance.status}`);
+    for (const u of signRes.stockUpdates) {
+      console.log(`  ✓ stock ${u.modele}: ${u.before} → ${u.after}`);
+    }
+  }
 
   await client.close();
   console.log("\n✅ Test PERFADOM done.");

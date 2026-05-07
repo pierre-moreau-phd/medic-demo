@@ -466,6 +466,44 @@ server.registerTool(
   },
 );
 
+// Mapping mode admin / voie abord → matériel dispensable depuis le stock.
+// Permet à la signature de décrémenter automatiquement le matos nécessaire à
+// la perfusion à domicile, comme pour une ordonnance standard avec items.
+function inferDispensableMachines(produit: PerfadomProduit): Array<{
+  searchTerm: string;
+  quantity: number;
+  reason: string;
+}> {
+  const out: Array<{ searchTerm: string; quantity: number; reason: string }> = [];
+
+  // Voie d'abord — typiquement 1 unité par cure (durable)
+  if (produit.voieAbord === "vc_chambre_implantable") {
+    out.push({ searchTerm: "Chambre implantable", quantity: 1, reason: "voie d'abord : chambre implantable" });
+  } else if (produit.voieAbord === "vc_picc") {
+    out.push({ searchTerm: "PICC", quantity: 1, reason: "voie d'abord : PICC" });
+  } else if (produit.voieAbord === "vc_catheter_central") {
+    out.push({ searchTerm: "Cathéter veineux central", quantity: 1, reason: "voie d'abord : cathéter central" });
+  }
+
+  // Mode d'administration
+  if (produit.modeAdmin === "diffuseur") {
+    // Consommable jetable, dispensé par cure (le PSAD réapprovisionne aux
+    // renouvellements). 1 par perfusion.
+    out.push({
+      searchTerm: "Diffuseur",
+      quantity: produit.frequenceParJour * produit.dureeCureJours,
+      reason: "mode : diffuseur (jetable, 1 par perfusion sur la cure)",
+    });
+  } else if (produit.modeAdmin === "systeme_actif_ambulatoire") {
+    out.push({ searchTerm: "Sapphire", quantity: 1, reason: "mode : pompe ambulatoire" });
+  } else if (produit.modeAdmin === "systeme_actif_fixe") {
+    out.push({ searchTerm: "Bodyguard", quantity: 1, reason: "mode : pompe fixe" });
+  }
+  // gravité : pas de matériel spécifique tracké
+
+  return out;
+}
+
 // ----- create_perfadom_ordonnance -----
 
 const perfadomVoieAbord = z.enum([
@@ -626,6 +664,39 @@ server.registerTool(
           ),
       }));
 
+      // Inferer les machines à dispenser et les transformer en OrdonnanceItems.
+      // Le sign_ordonnance les décrémentera automatiquement comme pour une
+      // ordonnance standard.
+      const machineItemsToCreate: Array<{
+        type: "machine";
+        machineId: string;
+        quantite: number;
+        notes: string;
+      }> = [];
+      const dispenseTrace: string[] = [];
+      for (const produit of enrichedProduits) {
+        for (const d of inferDispensableMachines(produit)) {
+          const machine = await prisma.machine.findFirst({
+            where: {
+              type: "perfusion",
+              OR: [
+                { modele: { contains: d.searchTerm } },
+                { marque: { contains: d.searchTerm } },
+              ],
+            },
+          });
+          if (machine) {
+            machineItemsToCreate.push({
+              type: "machine",
+              machineId: machine.id,
+              quantite: d.quantity,
+              notes: d.reason,
+            });
+            dispenseTrace.push(`${machine.modele} ×${d.quantity}`);
+          }
+        }
+      }
+
       const metadata: PerfadomMetadata = {
         initiation,
         destinataires,
@@ -648,11 +719,17 @@ server.registerTool(
           metadataJson: JSON.stringify(metadata),
           motif: enrichedProduits.map((p) => p.denomination).join(" + "),
           notes,
+          ...(machineItemsToCreate.length > 0 && {
+            items: { create: machineItemsToCreate },
+          }),
         },
         include: {
           patient: { select: { civilite: true, nom: true, prenom: true } },
           demandeur: {
             select: { civilite: true, nom: true, prenom: true, role: true },
+          },
+          items: {
+            include: { machine: { select: { modele: true, stock: true } } },
           },
         },
       });
@@ -667,9 +744,15 @@ server.registerTool(
           status: ord.status,
           type: ord.type,
           produitsCount: enrichedProduits.length,
+          dispenseAtSign: dispenseTrace,
         },
       });
-      return txt({ ok: true, ordonnance: ord, metadata });
+      return txt({
+        ok: true,
+        ordonnance: ord,
+        metadata,
+        materielADispenser: dispenseTrace,
+      });
     } catch (e) {
       if (e instanceof RbacError) {
         await logAudit({
