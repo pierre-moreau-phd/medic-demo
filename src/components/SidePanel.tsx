@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { parsePerfadomMetadata } from "@/lib/perfadom";
+import { PerfadomModal } from "./PerfadomModal";
 
 type Patient = {
   civilite: string;
@@ -36,6 +38,8 @@ type OrdonnanceItem = {
 type Ordonnance = {
   id: string;
   status: "draft" | "pending_signature" | "signed" | "rejected" | string;
+  type: "standard" | "perfadom" | string;
+  metadataJson: string | null;
   motif: string | null;
   notes: string | null;
   createdAt: string;
@@ -205,6 +209,12 @@ function OrdonnancesView({
   ordonnances: Ordonnance[];
   highlightIds: Set<string>;
 }) {
+  const [perfadomOpen, setPerfadomOpen] = useState<string | null>(null);
+  const openOrd = perfadomOpen
+    ? ordonnances.find((o) => o.id === perfadomOpen)
+    : null;
+  const openMeta = openOrd ? parsePerfadomMetadata(openOrd.metadataJson) : null;
+
   if (ordonnances.length === 0) {
     return (
       <div className="text-xs text-slate-400 text-center py-8">
@@ -213,15 +223,26 @@ function OrdonnancesView({
     );
   }
   return (
-    <div className="space-y-2.5">
-      {ordonnances.map((o) => (
-        <OrdonnanceCard
-          key={o.id}
-          ord={o}
-          highlight={highlightIds.has(o.id)}
+    <>
+      <div className="space-y-2.5">
+        {ordonnances.map((o) => (
+          <OrdonnanceCard
+            key={o.id}
+            ord={o}
+            highlight={highlightIds.has(o.id)}
+            onOpenPerfadom={() => setPerfadomOpen(o.id)}
+          />
+        ))}
+      </div>
+      {openOrd && openMeta && (
+        <PerfadomModal
+          open={true}
+          onClose={() => setPerfadomOpen(null)}
+          ordonnance={openOrd}
+          metadata={openMeta}
         />
-      ))}
-    </div>
+      )}
+    </>
   );
 }
 
@@ -244,16 +265,21 @@ function calcAge(iso: string): number {
 function OrdonnanceCard({
   ord,
   highlight,
+  onOpenPerfadom,
 }: {
   ord: Ordonnance;
   highlight: boolean;
+  onOpenPerfadom: () => void;
 }) {
   const [open, setOpen] = useState(highlight);
+  const isPerfadom = ord.type === "perfadom";
   return (
     <div
       className={`border rounded-md transition ${
         highlight
           ? "border-emerald-400 bg-emerald-50/40 shadow-sm"
+          : isPerfadom
+          ? "border-indigo-200 bg-indigo-50/30"
           : "border-slate-200 bg-white"
       }`}
     >
@@ -266,6 +292,11 @@ function OrdonnanceCard({
             <span className="font-mono text-[10px] text-slate-400">
               {ord.id.slice(-8)}
             </span>
+            {isPerfadom && (
+              <span className="px-1.5 py-0.5 rounded text-[10px] border border-indigo-300 bg-indigo-100 text-indigo-800 font-semibold tracking-wide">
+                PERFADOM
+              </span>
+            )}
             <span
               className={`px-1.5 py-0.5 rounded text-[10px] border ${
                 STATUS_STYLES[ord.status] ?? "bg-slate-100"
@@ -382,8 +413,52 @@ function OrdonnanceCard({
               <div>{ord.notes}</div>
             </div>
           )}
+
+          {isPerfadom && (
+            <PerfadomMiniSummary ord={ord} onOpen={onOpenPerfadom} />
+          )}
         </div>
       )}
+    </div>
+  );
+}
+
+function PerfadomMiniSummary({
+  ord,
+  onOpen,
+}: {
+  ord: Ordonnance;
+  onOpen: () => void;
+}) {
+  const meta = parsePerfadomMetadata(ord.metadataJson);
+  if (!meta) return null;
+  return (
+    <div className="border-t border-indigo-200 pt-2 mt-1 space-y-1.5">
+      <div className="text-[10px] text-indigo-700 uppercase tracking-wide font-medium">
+        {meta.produits.length} produit{meta.produits.length > 1 ? "s" : ""} à perfuser
+      </div>
+      <ul className="space-y-1">
+        {meta.produits.map((p, i) => (
+          <li
+            key={i}
+            className="bg-indigo-50/60 border border-indigo-100 rounded px-2 py-1 text-[11px]"
+          >
+            <div className="font-medium text-slate-800 truncate">
+              {p.denomination}
+            </div>
+            <div className="text-slate-500 text-[10px]">
+              {p.frequenceParJour}/j × {p.dureeCureJours}j ({p.nbPerfusionsTotal} perfs)
+              {p.renouvellements ? ` · renouv. ${p.renouvellements}×` : ""}
+            </div>
+          </li>
+        ))}
+      </ul>
+      <button
+        onClick={onOpen}
+        className="w-full text-[11px] py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded font-medium transition"
+      >
+        📄 Voir le formulaire S3327
+      </button>
     </div>
   );
 }

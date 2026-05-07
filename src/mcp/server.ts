@@ -6,6 +6,7 @@ import { requireUserWithRole, RbacError } from "../lib/rbac.js";
 import { logAudit } from "../lib/audit.js";
 import {
   computeNbPerfusionsTotal,
+  parsePerfadomMetadata,
   type PerfadomMetadata,
   type PerfadomProduit,
 } from "../lib/perfadom.js";
@@ -875,6 +876,38 @@ server.registerTool(
         return errTxt("Stock insuffisant pour signer", { stockIssues });
       }
 
+      // For PERFADOM, capture the signer as prescripteur snapshot if empty
+      let updatedMetadataJson: string | undefined;
+      if (ord.type === "perfadom" && ord.metadataJson) {
+        const meta = parsePerfadomMetadata(ord.metadataJson);
+        if (meta && !meta.prescripteur) {
+          const fullSigner = await prisma.user.findUnique({
+            where: { id: signer.id },
+            include: { etablissement: true },
+          });
+          if (fullSigner) {
+            meta.prescripteur = {
+              civilite: fullSigner.civilite,
+              nom: fullSigner.nom,
+              prenom: fullSigner.prenom,
+              rpps: fullSigner.rppsFictif,
+              telephone: fullSigner.telephone,
+            };
+            if (!meta.etablissement && fullSigner.etablissement) {
+              meta.etablissement = {
+                raisonSociale: fullSigner.etablissement.raisonSociale,
+                adresse: fullSigner.etablissement.adresse,
+                ville: fullSigner.etablissement.ville,
+                codePostal: fullSigner.etablissement.codePostal,
+                finess: fullSigner.etablissement.finess,
+                numAm: fullSigner.etablissement.numAm,
+              };
+            }
+            updatedMetadataJson = JSON.stringify(meta);
+          }
+        }
+      }
+
       // Transaction: sign + decrement stock atomically
       const result = await prisma.$transaction(async (tx) => {
         const signed = await tx.ordonnance.update({
@@ -883,6 +916,9 @@ server.registerTool(
             status: "signed",
             signerId: signer.id,
             signedAt: new Date(),
+            ...(updatedMetadataJson
+              ? { metadataJson: updatedMetadataJson }
+              : {}),
           },
           include: {
             patient: { select: { civilite: true, nom: true, prenom: true } },

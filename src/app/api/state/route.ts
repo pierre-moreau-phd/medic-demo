@@ -9,7 +9,15 @@ export async function GET() {
     prisma.ordonnance.findMany({
       orderBy: { createdAt: "desc" },
       take: 30,
-      include: {
+      select: {
+        id: true,
+        status: true,
+        type: true,
+        metadataJson: true,
+        motif: true,
+        notes: true,
+        createdAt: true,
+        signedAt: true,
         patient: {
           select: {
             civilite: true,
