@@ -12,7 +12,9 @@
     "db:migrate": "prisma migrate dev",
     "db:reset": "prisma migrate reset --force",
     "db:seed": "tsx prisma/seed.ts",
-    "db:studio": "prisma studio"
+    "db:studio": "prisma studio",
+    "mcp:server": "tsx src/mcp/server.ts",
+    "mcp:test": "tsx src/mcp/test-client.ts"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"
