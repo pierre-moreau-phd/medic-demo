@@ -1,0 +1,140 @@
+import Anthropic from "@anthropic-ai/sdk";
+import { getMcpClient } from "./mcp-client";
+
+const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
+
+export type ChatUser = {
+  id: string;
+  role: string;
+  civilite: string;
+  nom: string;
+  prenom: string;
+  specialite?: string | null;
+};
+
+const ROLE_DESCRIPTIONS: Record<string, string> = {
+  medecin: "médecin prescripteur — peut créer un brouillon, demander signature, et signer une ordonnance",
+  ide: "infirmier(ère) libéral(e) — peut créer un brouillon et demander signature, mais N'A PAS le droit de signer",
+  psad_admin: "administrateur du PSAD — peut ajuster manuellement les stocks de matériel",
+};
+
+function buildSystemPrompt(user: ChatUser): string {
+  return `Tu es l'assistant de Medic, plateforme de coordination patient/médecin/IDE pour le matériel et la médication à domicile (PSAD/HAD).
+
+# Utilisateur connecté
+- Nom : ${user.civilite} ${user.prenom} ${user.nom}${user.specialite ? ` — ${user.specialite}` : ""}
+- Rôle : ${user.role} — ${ROLE_DESCRIPTIONS[user.role] ?? "rôle inconnu"}
+- ID interne : ${user.id}
+
+Quand un tool demande un id utilisateur (demandeur_id, signer_id, requester_id, caller_id), passe TOUJOURS l'ID interne ci-dessus, sauf si l'utilisateur précise explicitement un autre nom (auquel cas tu utilises list_users pour retrouver l'ID).
+
+# Règles
+- Tu n'inventes JAMAIS un patient, un médicament ou une machine. Si une référence est ambiguë, utilise list_patients / list_medications / list_machines pour la résoudre d'abord.
+- Si une recherche renvoie plusieurs résultats compatibles, présente-les et demande à l'utilisateur de choisir. Ne devine pas.
+- Pour signer une ordonnance, seul un médecin peut le faire. Si l'utilisateur connecté n'est pas médecin, propose request_signature à un médecin (tu peux lister les médecins via list_users role="medecin").
+- Pour les machines, vérifie le stock disponible avant de proposer une ordonnance avec une grosse quantité.
+- Réponds en français, ton professionnel et bref. Termine par un récap concis de ce qui a été fait (1-2 lignes max).`;
+}
+
+type AnthropicMessage = Anthropic.MessageParam;
+
+export type ChatResult = {
+  messages: AnthropicMessage[];
+  stopReason: string | null;
+  usage?: { input_tokens: number; output_tokens: number };
+};
+
+export async function runChat(opts: {
+  user: ChatUser;
+  messages: AnthropicMessage[];
+  model?: string;
+  maxIterations?: number;
+}): Promise<ChatResult> {
+  const { user, messages: incoming, maxIterations = 10 } = opts;
+  const model = opts.model ?? process.env.ANTHROPIC_MODEL ?? "claude-sonnet-4-6";
+
+  const messages: AnthropicMessage[] = [...incoming];
+
+  const mcp = await getMcpClient();
+  const { tools: mcpTools } = await mcp.listTools();
+  const tools = mcpTools.map((t, i) => ({
+    name: t.name,
+    description: t.description ?? "",
+    input_schema: t.inputSchema as Anthropic.Tool.InputSchema,
+    // Cache the (large, stable) tool list — cache_control on last tool caches all
+    ...(i === mcpTools.length - 1
+      ? { cache_control: { type: "ephemeral" as const } }
+      : {}),
+  }));
+
+  const system: Anthropic.TextBlockParam[] = [
+    {
+      type: "text",
+      text: buildSystemPrompt(user),
+      cache_control: { type: "ephemeral" },
+    },
+  ];
+
+  let totalIn = 0;
+  let totalOut = 0;
+  let lastStopReason: string | null = null;
+
+  for (let i = 0; i < maxIterations; i++) {
+    const response = await anthropic.messages.create({
+      model,
+      max_tokens: 2048,
+      system,
+      tools,
+      messages,
+    });
+    totalIn += response.usage.input_tokens;
+    totalOut += response.usage.output_tokens;
+    lastStopReason = response.stop_reason ?? null;
+
+    messages.push({ role: "assistant", content: response.content });
+
+    if (response.stop_reason !== "tool_use") {
+      return {
+        messages,
+        stopReason: lastStopReason,
+        usage: { input_tokens: totalIn, output_tokens: totalOut },
+      };
+    }
+
+    const toolUses = response.content.filter(
+      (c): c is Anthropic.ToolUseBlock => c.type === "tool_use",
+    );
+    const toolResults: Anthropic.ToolResultBlockParam[] = await Promise.all(
+      toolUses.map(async (tu) => {
+        try {
+          const result = await mcp.callTool({
+            name: tu.name,
+            arguments: tu.input as Record<string, unknown>,
+          });
+          const text =
+            (result.content as Array<{ type: string; text?: string }>)[0]?.text ?? "";
+          return {
+            type: "tool_result" as const,
+            tool_use_id: tu.id,
+            content: text,
+            is_error: result.isError ?? false,
+          };
+        } catch (e) {
+          return {
+            type: "tool_result" as const,
+            tool_use_id: tu.id,
+            content: `Tool error: ${e instanceof Error ? e.message : String(e)}`,
+            is_error: true,
+          };
+        }
+      }),
+    );
+    messages.push({ role: "user", content: toolResults });
+  }
+
+  return {
+    messages,
+    stopReason: "max_iterations",
+    usage: { input_tokens: totalIn, output_tokens: totalOut },
+  };
+}

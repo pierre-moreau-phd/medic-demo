@@ -1,0 +1,34 @@
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+
+type GlobalForMcp = {
+  mcpClient?: Client;
+  mcpClientPromise?: Promise<Client>;
+};
+
+const g = globalThis as unknown as GlobalForMcp;
+
+/**
+ * Lazy-init singleton MCP client. Spawns the local stdio server
+ * (tsx src/mcp/server.ts) on first call and reuses the connection.
+ */
+export async function getMcpClient(): Promise<Client> {
+  if (g.mcpClient) return g.mcpClient;
+  if (g.mcpClientPromise) return g.mcpClientPromise;
+
+  g.mcpClientPromise = (async () => {
+    const transport = new StdioClientTransport({
+      command: "node_modules/.bin/tsx",
+      args: ["src/mcp/server.ts"],
+    });
+    const client = new Client({
+      name: "medic-demo-chat",
+      version: "0.1.0",
+    });
+    await client.connect(transport);
+    g.mcpClient = client;
+    return client;
+  })();
+
+  return g.mcpClientPromise;
+}
