@@ -10,6 +10,7 @@ import {
   type PerfadomMetadata,
   type PerfadomProduit,
 } from "../lib/perfadom.js";
+import type { OahMetadata, OahSource } from "../lib/oah.js";
 import {
   evaluatePrescriptionSafety,
   summarizeAlerts,
@@ -1059,6 +1060,252 @@ server.registerTool(
   },
 );
 
+// ----- create_oah_ordonnance (Oxygénothérapie À Domicile, S3326) -----
+
+function inferOahDispensableMachines(
+  source: OahSource,
+): Array<{ searchTerm: string; quantity: number; reason: string }> {
+  switch (source) {
+    case "concentrateur_fixe":
+      return [
+        { searchTerm: "EverFlo", quantity: 1, reason: "source : concentrateur fixe" },
+      ];
+    case "concentrateur_portable":
+      return [
+        { searchTerm: "Inogen", quantity: 1, reason: "source : concentrateur portable" },
+      ];
+    case "o2_liquide":
+      return [
+        {
+          searchTerm: "Réservoir O2 liquide",
+          quantity: 1,
+          reason: "source : oxygène liquide",
+        },
+      ];
+    case "o2_gazeux":
+      return [
+        {
+          searchTerm: "Bouteille O2",
+          quantity: 1,
+          reason: "source : oxygène gazeux",
+        },
+      ];
+  }
+}
+
+const oahType = z.enum(["OCT", "OLT"]);
+const oahIndication = z.enum([
+  "hypoxemie_repos",
+  "hypoxemie_effort",
+  "syndrome_apnee_sommeil",
+  "post_chirurgie",
+  "autre",
+]);
+const oahSource = z.enum([
+  "concentrateur_fixe",
+  "concentrateur_portable",
+  "o2_liquide",
+  "o2_gazeux",
+]);
+
+server.registerTool(
+  "create_oah_ordonnance",
+  {
+    title: "Créer une ordonnance d'oxygénothérapie à domicile (S3326)",
+    description:
+      "Crée une ordonnance OAH (Oxygénothérapie À Domicile, formulaire S3326). Réservé médecin ou IDE. Le matériel à dispenser (concentrateur, cuve O2, bouteilles) est inféré automatiquement de la source choisie. Le prescripteur et l'établissement sont remplis depuis le contexte du demandeur.",
+    inputSchema: {
+      patient_id: z.string(),
+      demandeur_id: z.string(),
+      initiation: z.boolean(),
+      type: oahType.describe(
+        "OCT = court terme (post-op, transitoire) ; OLT = longue durée (≥ 15 h/j, BPCO sévère)",
+      ),
+      indications: z.array(oahIndication).min(1),
+      indicationAutre: z.string().optional(),
+      source: oahSource,
+      debit: z
+        .object({
+          repos: z.number().min(0).max(15).optional(),
+          effort: z.number().min(0).max(15).optional(),
+          sommeil: z.number().min(0).max(15).optional(),
+        })
+        .describe("Débits L/min selon contexte (repos, effort, sommeil)"),
+      dureeParJourHeures: z.number().int().min(0).max(24),
+      dureeMois: z.number().int().min(1).max(36),
+      saturationCibleMin: z.number().min(70).max(100).optional(),
+      saturationCibleMax: z.number().min(70).max(100).optional(),
+      deambulation: z.boolean().optional(),
+      notes: z.string().optional(),
+    },
+  },
+  async (args) => {
+    const {
+      patient_id,
+      demandeur_id,
+      initiation,
+      type,
+      indications,
+      indicationAutre,
+      source,
+      debit,
+      dureeParJourHeures,
+      dureeMois,
+      saturationCibleMin,
+      saturationCibleMax,
+      deambulation,
+      notes,
+    } = args;
+    try {
+      const demandeur = await requireUserWithRole(demandeur_id, [
+        "medecin",
+        "ide",
+      ]);
+      const patient = await prisma.patient.findUnique({
+        where: { id: patient_id },
+      });
+      if (!patient) {
+        await logAudit({
+          userId: demandeur.id,
+          role: demandeur.role,
+          tool: "create_oah_ordonnance",
+          args,
+          status: "error",
+          errorMsg: "Patient introuvable",
+        });
+        return errTxt(`Patient ${patient_id} introuvable`);
+      }
+
+      const fullDemandeur = await prisma.user.findUnique({
+        where: { id: demandeur.id },
+        include: { etablissement: true },
+      });
+
+      const prescripteur =
+        demandeur.role === "medecin" && fullDemandeur
+          ? {
+              civilite: fullDemandeur.civilite,
+              nom: fullDemandeur.nom,
+              prenom: fullDemandeur.prenom,
+              rpps: fullDemandeur.rppsFictif,
+              telephone: fullDemandeur.telephone,
+            }
+          : undefined;
+
+      const etablissement = fullDemandeur?.etablissement
+        ? {
+            raisonSociale: fullDemandeur.etablissement.raisonSociale,
+            adresse: fullDemandeur.etablissement.adresse,
+            ville: fullDemandeur.etablissement.ville,
+            codePostal: fullDemandeur.etablissement.codePostal,
+            finess: fullDemandeur.etablissement.finess,
+            numAm: fullDemandeur.etablissement.numAm,
+          }
+        : undefined;
+
+      // Inferer le matériel à dispenser
+      const machineItemsToCreate: Array<{
+        type: "machine";
+        machineId: string;
+        quantite: number;
+        notes: string;
+      }> = [];
+      const dispenseTrace: string[] = [];
+      for (const d of inferOahDispensableMachines(source)) {
+        const machine = await prisma.machine.findFirst({
+          where: {
+            type: "oxygene",
+            OR: [
+              { modele: { contains: d.searchTerm } },
+              { marque: { contains: d.searchTerm } },
+            ],
+          },
+        });
+        if (machine) {
+          machineItemsToCreate.push({
+            type: "machine",
+            machineId: machine.id,
+            quantite: d.quantity,
+            notes: d.reason,
+          });
+          dispenseTrace.push(`${machine.modele} ×${d.quantity}`);
+        }
+      }
+
+      const metadata: OahMetadata = {
+        initiation,
+        type,
+        indications,
+        indicationAutre,
+        source,
+        debit,
+        dureeParJourHeures,
+        dureeMois,
+        saturationCibleMin,
+        saturationCibleMax,
+        deambulation,
+        prescripteur,
+        etablissement,
+      };
+
+      const ord = await prisma.ordonnance.create({
+        data: {
+          patientId: patient_id,
+          demandeurId: demandeur_id,
+          status: "draft",
+          type: "oah",
+          metadataJson: JSON.stringify(metadata),
+          motif: `OAH ${type} — ${dureeMois} mois — ${dureeParJourHeures} h/j`,
+          notes,
+          ...(machineItemsToCreate.length > 0 && {
+            items: { create: machineItemsToCreate },
+          }),
+        },
+        include: {
+          patient: { select: { civilite: true, nom: true, prenom: true } },
+          demandeur: {
+            select: { civilite: true, nom: true, prenom: true, role: true },
+          },
+          items: {
+            include: { machine: { select: { modele: true, stock: true } } },
+          },
+        },
+      });
+
+      await logAudit({
+        userId: demandeur.id,
+        role: demandeur.role,
+        tool: "create_oah_ordonnance",
+        args,
+        result: {
+          id: ord.id,
+          status: ord.status,
+          type: ord.type,
+          dispenseAtSign: dispenseTrace,
+        },
+      });
+      return txt({
+        ok: true,
+        ordonnance: ord,
+        metadata,
+        materielADispenser: dispenseTrace,
+      });
+    } catch (e) {
+      if (e instanceof RbacError) {
+        await logAudit({
+          userId: demandeur_id,
+          tool: "create_oah_ordonnance",
+          args,
+          status: "denied",
+          errorMsg: e.message,
+        });
+        return errTxt(e.message);
+      }
+      throw e;
+    }
+  },
+);
+
 server.registerTool(
   "request_signature",
   {
@@ -1249,11 +1496,13 @@ server.registerTool(
         return errTxt("Stock insuffisant pour signer", { stockIssues });
       }
 
-      // For PERFADOM, capture the signer as prescripteur snapshot if empty
+      // For typed forms (PERFADOM/OAH), capture the signer as prescripteur snapshot if empty
       let updatedMetadataJson: string | undefined;
-      if (ord.type === "perfadom" && ord.metadataJson) {
-        const meta = parsePerfadomMetadata(ord.metadataJson);
-        if (meta && !meta.prescripteur) {
+      if ((ord.type === "perfadom" || ord.type === "oah") && ord.metadataJson) {
+        const meta = JSON.parse(ord.metadataJson) as
+          | PerfadomMetadata
+          | OahMetadata;
+        if (!meta.prescripteur) {
           const fullSigner = await prisma.user.findUnique({
             where: { id: signer.id },
             include: { etablissement: true },
@@ -1478,4 +1727,4 @@ server.registerTool(
 
 const transport = new StdioServerTransport();
 await server.connect(transport);
-console.error("[medic-demo MCP] server ready (stdio) — 15 tools registered");
+console.error("[medic-demo MCP] server ready (stdio) — 16 tools registered");

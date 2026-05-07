@@ -3,12 +3,14 @@
 import { useCallback, useEffect, useState } from "react";
 import { Activity, FileText, Loader2, Package, RotateCw } from "lucide-react";
 import { parsePerfadomMetadata } from "@/lib/perfadom";
+import { parseOahMetadata } from "@/lib/oah";
 import { parseAlerts, type SafetyAlert } from "@/lib/medical-rules";
 import { cn } from "@/lib/utils";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
 import { PerfadomModal } from "./PerfadomModal";
+import { OahModal } from "./OahModal";
 
 type Patient = {
   civilite: string;
@@ -277,11 +279,12 @@ function OrdonnancesView({
   highlightIds: Set<string>;
   statusChangedIds?: Set<string>;
 }) {
-  const [perfadomOpen, setPerfadomOpen] = useState<string | null>(null);
-  const openOrd = perfadomOpen
-    ? ordonnances.find((o) => o.id === perfadomOpen)
-    : null;
-  const openMeta = openOrd ? parsePerfadomMetadata(openOrd.metadataJson) : null;
+  const [openId, setOpenId] = useState<string | null>(null);
+  const openOrd = openId ? ordonnances.find((o) => o.id === openId) : null;
+  const perfadomMeta =
+    openOrd?.type === "perfadom" ? parsePerfadomMetadata(openOrd.metadataJson) : null;
+  const oahMeta =
+    openOrd?.type === "oah" ? parseOahMetadata(openOrd.metadataJson) : null;
 
   if (ordonnances.length === 0) {
     return (
@@ -299,16 +302,24 @@ function OrdonnancesView({
             ord={o}
             highlight={highlightIds.has(o.id)}
             statusChanged={statusChangedIds.has(o.id)}
-            onOpenPerfadom={() => setPerfadomOpen(o.id)}
+            onOpenForm={() => setOpenId(o.id)}
           />
         ))}
       </div>
-      {openOrd && openMeta && (
+      {openOrd && perfadomMeta && (
         <PerfadomModal
           open={true}
-          onClose={() => setPerfadomOpen(null)}
+          onClose={() => setOpenId(null)}
           ordonnance={openOrd}
-          metadata={openMeta}
+          metadata={perfadomMeta}
+        />
+      )}
+      {openOrd && oahMeta && (
+        <OahModal
+          open={true}
+          onClose={() => setOpenId(null)}
+          ordonnance={openOrd}
+          metadata={oahMeta}
         />
       )}
     </>
@@ -335,23 +346,27 @@ function OrdonnanceCard({
   ord,
   highlight,
   statusChanged,
-  onOpenPerfadom,
+  onOpenForm,
 }: {
   ord: Ordonnance;
   highlight: boolean;
   statusChanged: boolean;
-  onOpenPerfadom: () => void;
+  onOpenForm: () => void;
 }) {
   const [open, setOpen] = useState(highlight || statusChanged);
   const isPerfadom = ord.type === "perfadom";
+  const isOah = ord.type === "oah";
+  const isTypedForm = isPerfadom || isOah;
   return (
     <div
       className={`border rounded-md transition ${statusChanged ? "status-flash" : ""} ${
         highlight
           ? "border-emerald-400 bg-emerald-50/40 shadow-sm"
           : isPerfadom
-          ? "border-indigo-200 bg-indigo-50/30"
-          : "border-slate-200 bg-white"
+            ? "border-indigo-200 bg-indigo-50/30"
+            : isOah
+              ? "border-cyan-200 bg-cyan-50/30"
+              : "border-slate-200 bg-white"
       }`}
     >
       <button
@@ -366,6 +381,11 @@ function OrdonnanceCard({
             {isPerfadom && (
               <span className="px-1.5 py-0.5 rounded text-[10px] border border-indigo-300 bg-indigo-100 text-indigo-800 font-semibold tracking-wide">
                 PERFADOM
+              </span>
+            )}
+            {isOah && (
+              <span className="px-1.5 py-0.5 rounded text-[10px] border border-cyan-300 bg-cyan-100 text-cyan-800 font-semibold tracking-wide">
+                OAH O₂
               </span>
             )}
             <span
@@ -428,7 +448,7 @@ function OrdonnanceCard({
             </div>
           </div>
 
-          {ord.items.length > 0 && !isPerfadom && (
+          {ord.items.length > 0 && !isTypedForm && (
             <div>
               <div className="text-[10px] text-slate-400 uppercase tracking-wide mb-1">
                 {ord.items.length} item{ord.items.length > 1 ? "s" : ""}
@@ -494,10 +514,70 @@ function OrdonnanceCard({
           <SafetyAlertsBanner warningsJson={ord.warningsJson} />
 
           {isPerfadom && (
-            <PerfadomMiniSummary ord={ord} onOpen={onOpenPerfadom} />
+            <PerfadomMiniSummary ord={ord} onOpen={onOpenForm} />
           )}
+          {isOah && <OahMiniSummary ord={ord} onOpen={onOpenForm} />}
         </div>
       )}
+    </div>
+  );
+}
+
+function OahMiniSummary({
+  ord,
+  onOpen,
+}: {
+  ord: Ordonnance;
+  onOpen: () => void;
+}) {
+  const meta = parseOahMetadata(ord.metadataJson);
+  if (!meta) return null;
+  return (
+    <div className="border-t border-cyan-200 pt-2 mt-1 space-y-1.5">
+      <div className="text-[10px] text-cyan-700 uppercase tracking-wide font-medium">
+        Oxygénothérapie {meta.type}
+      </div>
+      <div className="bg-cyan-50/60 border border-cyan-100 rounded px-2 py-1 text-[11px]">
+        <div className="font-medium text-slate-800">
+          {meta.source === "concentrateur_fixe" && "Concentrateur fixe"}
+          {meta.source === "concentrateur_portable" && "Concentrateur portable"}
+          {meta.source === "o2_liquide" && "Oxygène liquide"}
+          {meta.source === "o2_gazeux" && "Oxygène gazeux"}
+        </div>
+        <div className="text-slate-500 text-[10px]">
+          {meta.debit.repos !== undefined && `${meta.debit.repos} L/min repos`}
+          {meta.debit.repos !== undefined && meta.debit.effort !== undefined && " · "}
+          {meta.debit.effort !== undefined && `${meta.debit.effort} L/min effort`}
+          {" · "}
+          {meta.dureeParJourHeures} h/24h
+          {" · "}
+          {meta.dureeMois} mois
+        </div>
+      </div>
+      {ord.items.length > 0 && (
+        <div className="border-t border-cyan-100 pt-1.5">
+          <div className="text-[10px] text-slate-500 uppercase tracking-wide font-medium mb-1">
+            Matériel à dispenser
+            {ord.status !== "signed" ? " (à la signature)" : ""}
+          </div>
+          <ul className="space-y-0.5">
+            {ord.items
+              .filter((it) => it.type === "machine" && it.machine)
+              .map((it) => (
+                <li key={it.id} className="text-[11px] text-slate-700 flex justify-between gap-2">
+                  <span className="truncate">{it.machine?.modele}</span>
+                  <span className="font-mono tabular-nums text-slate-500">×{it.quantite}</span>
+                </li>
+              ))}
+          </ul>
+        </div>
+      )}
+      <button
+        onClick={onOpen}
+        className="w-full text-[11px] py-1.5 bg-cyan-600 hover:bg-cyan-700 text-white rounded font-medium transition"
+      >
+        📄 Voir le formulaire S3326
+      </button>
     </div>
   );
 }
