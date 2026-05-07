@@ -1,0 +1,68 @@
+import { NextResponse } from "next/server";
+import { prisma } from "@/lib/db";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+export async function GET() {
+  const [ordonnances, machines, audit] = await Promise.all([
+    prisma.ordonnance.findMany({
+      orderBy: { createdAt: "desc" },
+      take: 30,
+      include: {
+        patient: {
+          select: {
+            civilite: true,
+            nom: true,
+            prenom: true,
+            dateNaissance: true,
+          },
+        },
+        demandeur: {
+          select: {
+            civilite: true,
+            nom: true,
+            prenom: true,
+            role: true,
+          },
+        },
+        signer: {
+          select: { civilite: true, nom: true, prenom: true },
+        },
+        items: {
+          include: {
+            machine: {
+              select: {
+                type: true,
+                modele: true,
+                marque: true,
+                taille: true,
+              },
+            },
+            medication: {
+              select: {
+                nomCommercial: true,
+                dci: true,
+                dosageDefault: true,
+              },
+            },
+          },
+        },
+      },
+    }),
+    prisma.machine.findMany({
+      orderBy: [{ type: "asc" }, { modele: "asc" }],
+    }),
+    prisma.auditLog.findMany({
+      orderBy: { timestamp: "desc" },
+      take: 50,
+      include: {
+        user: {
+          select: { civilite: true, nom: true, prenom: true, role: true },
+        },
+      },
+    }),
+  ]);
+
+  return NextResponse.json({ ordonnances, machines, audit });
+}

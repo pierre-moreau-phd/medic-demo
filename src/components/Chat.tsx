@@ -51,7 +51,11 @@ const EXAMPLES: Record<string, string[]> = {
   ],
 };
 
-export function Chat() {
+export function Chat({
+  onChatComplete,
+}: {
+  onChatComplete?: () => void;
+} = {}) {
   const [users, setUsers] = useState<User[]>([]);
   const [selectedUserId, setSelectedUserId] = useState<string>("");
   const [messages, setMessages] = useState<Message[]>([]);
@@ -97,6 +101,7 @@ export function Chat() {
       const data = await r.json();
       if (!r.ok) throw new Error(data.error ?? "Erreur API");
       setMessages(data.messages);
+      onChatComplete?.();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
