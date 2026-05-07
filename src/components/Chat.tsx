@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Send, RotateCcw, Loader2 } from "lucide-react";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -58,8 +58,10 @@ const EXAMPLES: Record<string, string[]> = {
 
 export function Chat({
   onChatComplete,
+  rightSlot,
 }: {
   onChatComplete?: () => void;
+  rightSlot?: ReactNode;
 } = {}) {
   const [users, setUsers] = useState<User[]>([]);
   const [selectedUserId, setSelectedUserId] = useState<string>("");
@@ -120,40 +122,41 @@ export function Chat({
   }
 
   return (
-    <div className="flex flex-col gap-3">
-      {/* User picker */}
-      <div className="bg-white rounded-lg border border-slate-200 p-3 flex items-center gap-2 flex-wrap">
-        <span className="text-xs font-medium text-slate-500 uppercase tracking-wide mr-1">
+    <div className="flex flex-col gap-2.5 h-full min-h-0">
+      {/* Compact bar: user picker + reset + mobile sheet trigger */}
+      <div className="shrink-0 bg-white rounded-lg border border-slate-200 p-2 flex items-center gap-2 flex-wrap">
+        <span className="text-[11px] font-medium text-slate-500 uppercase tracking-wide ml-1">
           Connecté
         </span>
-        {users.map((u) => {
-          const active = u.id === selectedUserId;
-          return (
-            <button
-              key={u.id}
-              onClick={() => {
-                setSelectedUserId(u.id);
-                reset();
-              }}
-              className={cn(
-                "text-xs px-2.5 py-1 rounded-md border transition flex items-center gap-1.5",
-                active
-                  ? "border-slate-900 bg-slate-900 text-white"
-                  : "border-slate-200 hover:border-slate-400 bg-white",
-              )}
-            >
-              <span className="font-medium">
-                {u.civilite} {u.prenom} {u.nom}
-              </span>
-              <Badge
-                variant={active ? "outline" : ROLE_VARIANT[u.role] ?? "default"}
-                className={active ? "bg-white/10 text-white border-white/20" : ""}
-              >
-                {ROLE_LABEL[u.role] ?? u.role}
-              </Badge>
-            </button>
-          );
-        })}
+        <select
+          value={selectedUserId}
+          onChange={(e) => {
+            setSelectedUserId(e.target.value);
+            reset();
+          }}
+          className={cn(
+            "h-8 px-2 text-sm border border-slate-200 rounded-md bg-white",
+            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400",
+            "appearance-none pr-7 bg-no-repeat bg-right",
+          )}
+          style={{
+            backgroundImage:
+              "url(\"data:image/svg+xml;charset=UTF-8,%3csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3e%3cpolyline points='6 9 12 15 18 9'/%3e%3c/svg%3e\")",
+            backgroundPosition: "right 0.5rem center",
+            backgroundSize: "12px 12px",
+          }}
+        >
+          {users.map((u) => (
+            <option key={u.id} value={u.id}>
+              {u.civilite} {u.prenom} {u.nom} — {ROLE_LABEL[u.role] ?? u.role}
+            </option>
+          ))}
+        </select>
+        {selectedUser && (
+          <Badge variant={ROLE_VARIANT[selectedUser.role] ?? "default"}>
+            {ROLE_LABEL[selectedUser.role] ?? selectedUser.role}
+          </Badge>
+        )}
         {messages.length > 0 && (
           <Button
             onClick={reset}
@@ -165,12 +168,13 @@ export function Chat({
             Réinitialiser
           </Button>
         )}
+        {rightSlot && <div className={messages.length > 0 ? "" : "ml-auto"}>{rightSlot}</div>}
       </div>
 
-      {/* Messages */}
+      {/* Messages — fills remaining space */}
       <div
         ref={scrollRef}
-        className="bg-white rounded-lg border border-slate-200 h-[60vh] lg:h-[calc(100vh-260px)] min-h-[400px] overflow-y-auto p-4 space-y-3"
+        className="flex-1 min-h-0 bg-white rounded-lg border border-slate-200 overflow-y-auto p-4 space-y-3"
       >
         {messages.length === 0 && selectedUser && (
           <EmptyState user={selectedUser} onPick={(t) => send(t)} />
@@ -187,12 +191,12 @@ export function Chat({
       </div>
 
       {error && (
-        <div className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-md p-2.5">
+        <div className="shrink-0 text-xs text-red-700 bg-red-50 border border-red-200 rounded-md p-2.5">
           ⚠️ {error}
         </div>
       )}
 
-      <div className="bg-white rounded-lg border border-slate-200 p-2 flex gap-2 items-center">
+      <div className="shrink-0 bg-white rounded-lg border border-slate-200 p-2 flex gap-2 items-center">
         <Input
           value={input}
           onChange={(e) => setInput(e.target.value)}

@@ -186,7 +186,7 @@ export function SidePanel({ refreshKey }: { refreshKey: number }) {
     <Tabs
       value={tab}
       onValueChange={(v) => setTab(v as TabId)}
-      className="bg-white rounded-lg border border-slate-200 flex flex-col h-full min-h-[400px] lg:h-[calc(100vh-160px)]"
+      className="bg-white rounded-lg border border-slate-200 flex flex-col h-full min-h-0"
     >
       <div className="flex items-center border-b border-slate-200">
         <TabsList className="flex-1 border-0">
