@@ -2,15 +2,38 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { prisma } from "../lib/db.js";
+import { requireUserWithRole, RbacError } from "../lib/rbac.js";
+import { logAudit } from "../lib/audit.js";
 
 const server = new McpServer({
   name: "medic-demo",
-  version: "0.1.0",
+  version: "0.2.0",
 });
 
-// ---------------------------------------------------------------------------
-// list_patients
-// ---------------------------------------------------------------------------
+// ---------- helpers ----------
+
+function txt(obj: unknown) {
+  return {
+    content: [{ type: "text" as const, text: JSON.stringify(obj, null, 2) }],
+  };
+}
+
+function errTxt(message: string, extra?: Record<string, unknown>) {
+  return {
+    content: [
+      {
+        type: "text" as const,
+        text: JSON.stringify({ error: message, ...(extra ?? {}) }, null, 2),
+      },
+    ],
+    isError: true,
+  };
+}
+
+// =====================================================================
+// READ TOOLS
+// =====================================================================
+
 server.registerTool(
   "list_patients",
   {
@@ -21,14 +44,14 @@ server.registerTool(
       query: z
         .string()
         .optional()
-        .describe("Texte à chercher dans le nom ou le prénom (insensible à la casse)"),
+        .describe("Texte à chercher dans le nom ou le prénom"),
       limit: z
         .number()
         .int()
         .min(1)
         .max(100)
         .optional()
-        .describe("Nombre maximum de résultats (défaut 20)"),
+        .describe("Nombre maximum (défaut 20)"),
     },
   },
   async ({ query, limit }) => {
@@ -54,29 +77,17 @@ server.registerTool(
         codePostal: true,
       },
     });
-    return {
-      content: [
-        {
-          type: "text",
-          text: JSON.stringify({ count: patients.length, patients }, null, 2),
-        },
-      ],
-    };
+    return txt({ count: patients.length, patients });
   },
 );
 
-// ---------------------------------------------------------------------------
-// get_patient
-// ---------------------------------------------------------------------------
 server.registerTool(
   "get_patient",
   {
     title: "Détail d'un patient",
     description:
-      "Récupère le détail complet d'un patient par son id, avec ses 10 dernières ordonnances.",
-    inputSchema: {
-      id: z.string().describe("ID du patient (cuid)"),
-    },
+      "Récupère le détail complet d'un patient avec ses 10 dernières ordonnances.",
+    inputSchema: { id: z.string().describe("ID du patient (cuid)") },
   },
   async ({ id }) => {
     const patient = await prisma.patient.findUnique({
@@ -105,7 +116,11 @@ server.registerTool(
                 posologie: true,
                 machine: { select: { type: true, modele: true, marque: true } },
                 medication: {
-                  select: { nomCommercial: true, dci: true, dosageDefault: true },
+                  select: {
+                    nomCommercial: true,
+                    dci: true,
+                    dosageDefault: true,
+                  },
                 },
               },
             },
@@ -113,37 +128,51 @@ server.registerTool(
         },
       },
     });
-    if (!patient) {
-      return {
-        content: [
-          {
-            type: "text",
-            text: JSON.stringify({ error: `Patient ${id} introuvable` }),
-          },
-        ],
-        isError: true,
-      };
-    }
-    return {
-      content: [{ type: "text", text: JSON.stringify(patient, null, 2) }],
-    };
+    if (!patient) return errTxt(`Patient ${id} introuvable`);
+    return txt(patient);
   },
 );
 
-// ---------------------------------------------------------------------------
-// list_machines
-// ---------------------------------------------------------------------------
+server.registerTool(
+  "list_users",
+  {
+    title: "Lister les utilisateurs",
+    description:
+      "Liste les utilisateurs (médecins, IDE, admins PSAD). Filtre optionnel par rôle.",
+    inputSchema: {
+      role: z.enum(["medecin", "ide", "psad_admin"]).optional(),
+    },
+  },
+  async ({ role }) => {
+    const users = await prisma.user.findMany({
+      where: role ? { role } : undefined,
+      orderBy: [{ role: "asc" }, { nom: "asc" }],
+      select: {
+        id: true,
+        role: true,
+        civilite: true,
+        nom: true,
+        prenom: true,
+        email: true,
+        specialite: true,
+        rppsFictif: true,
+        adeliFictif: true,
+      },
+    });
+    return txt({ count: users.length, users });
+  },
+);
+
 server.registerTool(
   "list_machines",
   {
     title: "Lister les machines (stock)",
     description:
-      "Liste les machines avec leur stock courant. Filtre optionnel par type et par critère textuel (modèle, marque, taille).",
+      "Liste les machines avec leur stock courant. Filtre optionnel par type et critère textuel.",
     inputSchema: {
       type: z
         .enum(["CPAP", "oxygene", "perfusion", "dialyse", "nutrition_enterale"])
-        .optional()
-        .describe("Type de matériel à filtrer"),
+        .optional(),
       criteria: z
         .string()
         .optional()
@@ -151,7 +180,7 @@ server.registerTool(
       onlyInStock: z
         .boolean()
         .optional()
-        .describe("Si vrai, ne retourne que les machines avec stock > 0"),
+        .describe("Si vrai, uniquement les machines avec stock > 0"),
     },
   },
   async ({ type, criteria, onlyInStock }) => {
@@ -169,37 +198,18 @@ server.registerTool(
       where,
       orderBy: [{ type: "asc" }, { modele: "asc" }],
     });
-    return {
-      content: [
-        {
-          type: "text",
-          text: JSON.stringify({ count: machines.length, machines }, null, 2),
-        },
-      ],
-    };
+    return txt({ count: machines.length, machines });
   },
 );
 
-// ---------------------------------------------------------------------------
-// list_medications
-// ---------------------------------------------------------------------------
 server.registerTool(
   "list_medications",
   {
     title: "Rechercher dans le référentiel médicament",
-    description:
-      "Recherche dans le référentiel médicament par nom commercial, DCI ou code ATC.",
+    description: "Recherche par nom commercial, DCI ou code ATC.",
     inputSchema: {
-      query: z
-        .string()
-        .describe("Texte à chercher (nom commercial, DCI ou code ATC)"),
-      limit: z
-        .number()
-        .int()
-        .min(1)
-        .max(50)
-        .optional()
-        .describe("Nombre maximum de résultats (défaut 20)"),
+      query: z.string().describe("Texte à chercher"),
+      limit: z.number().int().min(1).max(50).optional(),
     },
   },
   async ({ query, limit }) => {
@@ -214,21 +224,541 @@ server.registerTool(
       take: limit ?? 20,
       orderBy: { nomCommercial: "asc" },
     });
-    return {
-      content: [
-        {
-          type: "text",
-          text: JSON.stringify({ count: meds.length, medications: meds }, null, 2),
-        },
-      ],
-    };
+    return txt({ count: meds.length, medications: meds });
   },
 );
 
-// ---------------------------------------------------------------------------
+// =====================================================================
+// WRITE TOOLS — RBAC + audit log
+// =====================================================================
+
+const itemSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("machine"),
+    machine_id: z.string(),
+    quantite: z.number().int().min(1).default(1),
+    dureeJours: z.number().int().min(1).optional(),
+    notes: z.string().optional(),
+  }),
+  z.object({
+    type: z.literal("medication"),
+    medication_id: z.string(),
+    quantite: z.number().int().min(1).default(1),
+    dureeJours: z.number().int().min(1).optional(),
+    posologie: z.string().optional(),
+    notes: z.string().optional(),
+  }),
+]);
+
+server.registerTool(
+  "create_ordonnance_draft",
+  {
+    title: "Créer un brouillon d'ordonnance",
+    description:
+      "Crée une ordonnance en statut 'draft'. Demandeur = médecin OU IDE. Items = machines et/ou médicaments.",
+    inputSchema: {
+      patient_id: z.string(),
+      demandeur_id: z.string().describe("ID du demandeur (médecin ou IDE)"),
+      items: z
+        .array(itemSchema)
+        .min(1)
+        .describe("Liste d'items (machine ou médicament)"),
+      motif: z.string().optional(),
+      notes: z.string().optional(),
+    },
+  },
+  async (args) => {
+    const { patient_id, demandeur_id, items, motif, notes } = args;
+    try {
+      const demandeur = await requireUserWithRole(demandeur_id, [
+        "medecin",
+        "ide",
+      ]);
+      const patient = await prisma.patient.findUnique({
+        where: { id: patient_id },
+      });
+      if (!patient) {
+        await logAudit({
+          userId: demandeur.id,
+          role: demandeur.role,
+          tool: "create_ordonnance_draft",
+          args,
+          status: "error",
+          errorMsg: "Patient introuvable",
+        });
+        return errTxt(`Patient ${patient_id} introuvable`);
+      }
+      if (patient.archivedAt) {
+        await logAudit({
+          userId: demandeur.id,
+          role: demandeur.role,
+          tool: "create_ordonnance_draft",
+          args,
+          status: "error",
+          errorMsg: "Patient archivé",
+        });
+        return errTxt(`Patient ${patient.civilite} ${patient.nom} est archivé`);
+      }
+
+      // Validate item references
+      for (const item of items) {
+        if (item.type === "machine") {
+          const m = await prisma.machine.findUnique({
+            where: { id: item.machine_id },
+          });
+          if (!m) return errTxt(`Machine ${item.machine_id} introuvable`);
+        } else {
+          const med = await prisma.medication.findUnique({
+            where: { id: item.medication_id },
+          });
+          if (!med)
+            return errTxt(`Médicament ${item.medication_id} introuvable`);
+        }
+      }
+
+      const ord = await prisma.ordonnance.create({
+        data: {
+          patientId: patient_id,
+          demandeurId: demandeur_id,
+          status: "draft",
+          motif,
+          notes,
+          items: {
+            create: items.map((it) =>
+              it.type === "machine"
+                ? {
+                    type: "machine",
+                    machineId: it.machine_id,
+                    quantite: it.quantite,
+                    dureeJours: it.dureeJours,
+                    notes: it.notes,
+                  }
+                : {
+                    type: "medication",
+                    medicationId: it.medication_id,
+                    quantite: it.quantite,
+                    dureeJours: it.dureeJours,
+                    posologie: it.posologie,
+                    notes: it.notes,
+                  },
+            ),
+          },
+        },
+        include: {
+          patient: { select: { civilite: true, nom: true, prenom: true } },
+          demandeur: {
+            select: { civilite: true, nom: true, prenom: true, role: true },
+          },
+          items: true,
+        },
+      });
+
+      await logAudit({
+        userId: demandeur.id,
+        role: demandeur.role,
+        tool: "create_ordonnance_draft",
+        args,
+        result: { id: ord.id, status: ord.status, itemCount: ord.items.length },
+      });
+      return txt({ ok: true, ordonnance: ord });
+    } catch (e) {
+      if (e instanceof RbacError) {
+        await logAudit({
+          userId: demandeur_id,
+          tool: "create_ordonnance_draft",
+          args,
+          status: "denied",
+          errorMsg: e.message,
+        });
+        return errTxt(e.message);
+      }
+      throw e;
+    }
+  },
+);
+
+server.registerTool(
+  "request_signature",
+  {
+    title: "Demander la signature d'une ordonnance",
+    description:
+      "Passe une ordonnance 'draft' en 'pending_signature' et l'attribue à un médecin signataire.",
+    inputSchema: {
+      ordonnance_id: z.string(),
+      signer_id: z.string().describe("ID du médecin qui doit signer"),
+      requester_id: z
+        .string()
+        .describe("ID du demandeur de la signature (médecin ou IDE)"),
+    },
+  },
+  async (args) => {
+    const { ordonnance_id, signer_id, requester_id } = args;
+    try {
+      const requester = await requireUserWithRole(requester_id, [
+        "medecin",
+        "ide",
+      ]);
+      const signer = await requireUserWithRole(signer_id, ["medecin"]);
+      const ord = await prisma.ordonnance.findUnique({
+        where: { id: ordonnance_id },
+      });
+      if (!ord) return errTxt(`Ordonnance ${ordonnance_id} introuvable`);
+      if (ord.status !== "draft") {
+        await logAudit({
+          userId: requester.id,
+          role: requester.role,
+          tool: "request_signature",
+          args,
+          status: "error",
+          errorMsg: `statut actuel: ${ord.status}`,
+        });
+        return errTxt(`Ordonnance non éligible (statut: ${ord.status})`);
+      }
+      const updated = await prisma.ordonnance.update({
+        where: { id: ordonnance_id },
+        data: { status: "pending_signature", signerId: signer.id },
+      });
+      await logAudit({
+        userId: requester.id,
+        role: requester.role,
+        tool: "request_signature",
+        args,
+        result: {
+          id: updated.id,
+          status: updated.status,
+          signerId: updated.signerId,
+        },
+      });
+      return txt({
+        ok: true,
+        ordonnance: updated,
+        message: `Signature demandée à ${signer.civilite} ${signer.nom}`,
+      });
+    } catch (e) {
+      if (e instanceof RbacError) {
+        await logAudit({
+          userId: requester_id,
+          tool: "request_signature",
+          args,
+          status: "denied",
+          errorMsg: e.message,
+        });
+        return errTxt(e.message);
+      }
+      throw e;
+    }
+  },
+);
+
+server.registerTool(
+  "list_pending_signatures",
+  {
+    title: "Mes ordonnances à signer",
+    description:
+      "Liste les ordonnances en attente de signature pour un médecin donné.",
+    inputSchema: {
+      signer_id: z.string().describe("ID du médecin"),
+    },
+  },
+  async (args) => {
+    try {
+      const signer = await requireUserWithRole(args.signer_id, ["medecin"]);
+      const list = await prisma.ordonnance.findMany({
+        where: { signerId: signer.id, status: "pending_signature" },
+        orderBy: { createdAt: "asc" },
+        include: {
+          patient: {
+            select: {
+              civilite: true,
+              nom: true,
+              prenom: true,
+              dateNaissance: true,
+            },
+          },
+          demandeur: {
+            select: { civilite: true, nom: true, prenom: true, role: true },
+          },
+          items: {
+            include: {
+              machine: {
+                select: {
+                  type: true,
+                  modele: true,
+                  marque: true,
+                  taille: true,
+                  stock: true,
+                },
+              },
+              medication: {
+                select: { nomCommercial: true, dci: true, dosageDefault: true },
+              },
+            },
+          },
+        },
+      });
+      return txt({ count: list.length, ordonnances: list });
+    } catch (e) {
+      if (e instanceof RbacError) return errTxt(e.message);
+      throw e;
+    }
+  },
+);
+
+server.registerTool(
+  "sign_ordonnance",
+  {
+    title: "Signer une ordonnance (médecin uniquement)",
+    description:
+      "Signature finale par un médecin. Vérifie le stock disponible, signe l'ordonnance, décrémente atomiquement le stock pour chaque item machine. Refuse si rôle ≠ médecin ou stock insuffisant.",
+    inputSchema: {
+      ordonnance_id: z.string(),
+      signer_id: z.string().describe("ID du médecin qui signe"),
+    },
+  },
+  async (args) => {
+    const { ordonnance_id, signer_id } = args;
+    try {
+      const signer = await requireUserWithRole(signer_id, ["medecin"]);
+      const ord = await prisma.ordonnance.findUnique({
+        where: { id: ordonnance_id },
+        include: { items: { include: { machine: true } } },
+      });
+      if (!ord) return errTxt(`Ordonnance ${ordonnance_id} introuvable`);
+      if (ord.status !== "pending_signature" && ord.status !== "draft") {
+        await logAudit({
+          userId: signer.id,
+          role: signer.role,
+          tool: "sign_ordonnance",
+          args,
+          status: "error",
+          errorMsg: `statut: ${ord.status}`,
+        });
+        return errTxt(
+          `Ordonnance non éligible à la signature (statut: ${ord.status})`,
+        );
+      }
+
+      // Stock check
+      const stockIssues: Array<{
+        machine: string;
+        requested: number;
+        available: number;
+      }> = [];
+      for (const item of ord.items) {
+        if (item.type === "machine" && item.machine) {
+          if (item.machine.stock < item.quantite) {
+            stockIssues.push({
+              machine: `${item.machine.modele} (${item.machine.taille ?? "—"})`,
+              requested: item.quantite,
+              available: item.machine.stock,
+            });
+          }
+        }
+      }
+      if (stockIssues.length > 0) {
+        await logAudit({
+          userId: signer.id,
+          role: signer.role,
+          tool: "sign_ordonnance",
+          args,
+          status: "error",
+          errorMsg: "stock insuffisant",
+        });
+        return errTxt("Stock insuffisant pour signer", { stockIssues });
+      }
+
+      // Transaction: sign + decrement stock atomically
+      const result = await prisma.$transaction(async (tx) => {
+        const signed = await tx.ordonnance.update({
+          where: { id: ordonnance_id },
+          data: {
+            status: "signed",
+            signerId: signer.id,
+            signedAt: new Date(),
+          },
+          include: {
+            patient: { select: { civilite: true, nom: true, prenom: true } },
+            items: { include: { machine: true, medication: true } },
+          },
+        });
+        const stockUpdates: Array<{
+          machine_id: string;
+          modele: string;
+          before: number;
+          after: number;
+          delta: number;
+        }> = [];
+        for (const item of signed.items) {
+          if (item.type === "machine" && item.machine) {
+            const before = item.machine.stock;
+            const after = before - item.quantite;
+            await tx.machine.update({
+              where: { id: item.machine.id },
+              data: { stock: after },
+            });
+            stockUpdates.push({
+              machine_id: item.machine.id,
+              modele: item.machine.modele,
+              before,
+              after,
+              delta: -item.quantite,
+            });
+          }
+        }
+        return { signed, stockUpdates };
+      });
+
+      await logAudit({
+        userId: signer.id,
+        role: signer.role,
+        tool: "sign_ordonnance",
+        args,
+        result: {
+          id: result.signed.id,
+          status: result.signed.status,
+          signedAt: result.signed.signedAt,
+          stockUpdates: result.stockUpdates,
+        },
+      });
+      return txt({
+        ok: true,
+        ordonnance: result.signed,
+        stockUpdates: result.stockUpdates,
+        message: `Ordonnance signée par ${signer.civilite} ${signer.nom}`,
+      });
+    } catch (e) {
+      if (e instanceof RbacError) {
+        await logAudit({
+          userId: signer_id,
+          tool: "sign_ordonnance",
+          args,
+          status: "denied",
+          errorMsg: e.message,
+        });
+        return errTxt(e.message);
+      }
+      throw e;
+    }
+  },
+);
+
+server.registerTool(
+  "update_stock",
+  {
+    title: "Ajuster le stock d'une machine (PSAD admin)",
+    description:
+      "Ajoute (delta > 0) ou retire (delta < 0) du stock manuellement. Réservé aux admins PSAD.",
+    inputSchema: {
+      machine_id: z.string(),
+      delta: z.number().int().describe("Variation de stock (entier signé)"),
+      caller_id: z.string().describe("ID de l'utilisateur appelant (PSAD admin)"),
+      reason: z
+        .string()
+        .optional()
+        .describe("Motif (livraison, réception, péremption, etc.)"),
+    },
+  },
+  async (args) => {
+    const { machine_id, delta, caller_id, reason } = args;
+    try {
+      const caller = await requireUserWithRole(caller_id, ["psad_admin"]);
+      const machine = await prisma.machine.findUnique({
+        where: { id: machine_id },
+      });
+      if (!machine) return errTxt(`Machine ${machine_id} introuvable`);
+      const newStock = machine.stock + delta;
+      if (newStock < 0) {
+        await logAudit({
+          userId: caller.id,
+          role: caller.role,
+          tool: "update_stock",
+          args,
+          status: "error",
+          errorMsg: "stock négatif refusé",
+        });
+        return errTxt(
+          `Stock négatif refusé (actuel: ${machine.stock}, delta: ${delta})`,
+        );
+      }
+      const updated = await prisma.machine.update({
+        where: { id: machine_id },
+        data: { stock: newStock },
+      });
+      await logAudit({
+        userId: caller.id,
+        role: caller.role,
+        tool: "update_stock",
+        args,
+        result: { before: machine.stock, after: newStock, reason },
+      });
+      return txt({
+        ok: true,
+        machine: updated,
+        before: machine.stock,
+        after: newStock,
+        reason,
+      });
+    } catch (e) {
+      if (e instanceof RbacError) {
+        await logAudit({
+          userId: caller_id,
+          tool: "update_stock",
+          args,
+          status: "denied",
+          errorMsg: e.message,
+        });
+        return errTxt(e.message);
+      }
+      throw e;
+    }
+  },
+);
+
+server.registerTool(
+  "get_audit_log",
+  {
+    title: "Consulter le journal d'audit",
+    description:
+      "Liste les dernières entrées du journal d'audit, optionnellement filtrées par tool, utilisateur ou date.",
+    inputSchema: {
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(200)
+        .optional()
+        .describe("Défaut 50"),
+      tool: z.string().optional(),
+      user_id: z.string().optional(),
+      since: z
+        .string()
+        .optional()
+        .describe("Date ISO (ex: 2026-01-01) — entrées après cette date"),
+    },
+  },
+  async ({ limit, tool, user_id, since }) => {
+    const where: Record<string, unknown> = {};
+    if (tool) where.tool = tool;
+    if (user_id) where.userId = user_id;
+    if (since) where.timestamp = { gte: new Date(since) };
+    const entries = await prisma.auditLog.findMany({
+      where,
+      take: limit ?? 50,
+      orderBy: { timestamp: "desc" },
+      include: {
+        user: {
+          select: { civilite: true, nom: true, prenom: true, role: true },
+        },
+      },
+    });
+    return txt({ count: entries.length, entries });
+  },
+);
+
+// =====================================================================
 // Connect (stdio)
-// ---------------------------------------------------------------------------
+// =====================================================================
+
 const transport = new StdioServerTransport();
 await server.connect(transport);
-// stdout est réservé au protocole MCP — tout log doit aller sur stderr.
-console.error("[medic-demo MCP] server ready (stdio)");
+console.error("[medic-demo MCP] server ready (stdio) — 11 tools registered");
