@@ -6,6 +6,7 @@ import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Badge } from "./ui/badge";
 import { MicButton } from "./MicButton";
+import { PitchScriptDialog } from "./PitchScriptDialog";
 import { cn } from "@/lib/utils";
 
 type User = {
@@ -91,24 +92,141 @@ export function Chat({
 
   const selectedUser = users.find((u) => u.id === selectedUserId);
 
-  async function send(text?: string) {
+  async function send(text?: string, opts?: { userIdOverride?: string; baseMessages?: Message[] }) {
     const value = (text ?? input).trim();
-    if (!value || !selectedUserId || loading) return;
+    const userId = opts?.userIdOverride ?? selectedUserId;
+    if (!value || !userId || loading) return;
     setError(null);
+    const base = opts?.baseMessages ?? messages;
     const userMsg: Message = { role: "user", content: value };
-    const next = [...messages, userMsg];
+    const next = [...base, userMsg];
     setMessages(next);
     setInput("");
     setLoading(true);
+
+    // Local mutable state during the stream — committed via setMessages(...)
+    const working: Message[] = [...next];
+    let currentAssistantBlocks: ContentBlock[] = [];
+    let pendingToolResults: Extract<ContentBlock, { type: "tool_result" }>[] = [];
+
+    function pushAssistantSnapshot() {
+      const cleaned = working.slice();
+      // ensure the last assistant message reflects current blocks
+      const last = cleaned[cleaned.length - 1];
+      if (last?.role === "assistant") {
+        cleaned[cleaned.length - 1] = {
+          role: "assistant",
+          content: [...currentAssistantBlocks],
+        };
+      } else {
+        cleaned.push({
+          role: "assistant",
+          content: [...currentAssistantBlocks],
+        });
+      }
+      // append pending tool_results as a new user message if any
+      if (pendingToolResults.length > 0) {
+        cleaned.push({
+          role: "user",
+          content: [...pendingToolResults],
+        });
+      }
+      setMessages(cleaned);
+    }
+
     try {
       const r = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ user_id: selectedUserId, messages: next }),
+        body: JSON.stringify({ user_id: userId, messages: next }),
       });
-      const data = await r.json();
-      if (!r.ok) throw new Error(data.error ?? "Erreur API");
-      setMessages(data.messages);
+
+      if (!r.ok || !r.body) {
+        const data = await r.json().catch(() => ({}));
+        throw new Error(data.error ?? `Erreur API (${r.status})`);
+      }
+
+      const reader = r.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      reading: while (true) {
+        const { done, value: chunk } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(chunk, { stream: true });
+        const lines = buffer.split("\n\n");
+        buffer = lines.pop() ?? "";
+        for (const line of lines) {
+          if (!line.startsWith("data: ")) continue;
+          const evt = JSON.parse(line.slice(6)) as {
+            event: string;
+            data: any;
+          };
+          switch (evt.event) {
+            case "turn_start":
+              // Commit any pending tool_results from previous iteration into working
+              if (pendingToolResults.length > 0) {
+                working.push({ role: "user", content: [...pendingToolResults] });
+                pendingToolResults = [];
+              }
+              currentAssistantBlocks = [];
+              working.push({ role: "assistant", content: [] });
+              break;
+            case "text_block_start":
+              currentAssistantBlocks.push({ type: "text", text: "" });
+              pushAssistantSnapshot();
+              break;
+            case "text_delta": {
+              const last =
+                currentAssistantBlocks[currentAssistantBlocks.length - 1];
+              if (last?.type === "text") {
+                last.text += evt.data.text;
+              } else {
+                currentAssistantBlocks.push({ type: "text", text: evt.data.text });
+              }
+              pushAssistantSnapshot();
+              break;
+            }
+            case "tool_use_start":
+              currentAssistantBlocks.push({
+                type: "tool_use",
+                id: evt.data.id,
+                name: evt.data.name,
+                input: {},
+              });
+              pushAssistantSnapshot();
+              break;
+            case "tool_use_end": {
+              // Update the last tool_use block with full input
+              for (let i = currentAssistantBlocks.length - 1; i >= 0; i--) {
+                const b = currentAssistantBlocks[i];
+                if (b.type === "tool_use" && b.id === evt.data.id) {
+                  b.input = evt.data.input ?? {};
+                  break;
+                }
+              }
+              pushAssistantSnapshot();
+              break;
+            }
+            case "tool_result":
+              pendingToolResults.push({
+                type: "tool_result",
+                tool_use_id: evt.data.tool_use_id,
+                content: evt.data.content,
+                is_error: evt.data.is_error,
+              });
+              pushAssistantSnapshot();
+              break;
+            case "done":
+              if (evt.data?.messages) {
+                setMessages(evt.data.messages);
+              }
+              break reading;
+            case "error":
+              throw new Error(evt.data?.message ?? "Erreur stream");
+          }
+        }
+      }
       onChatComplete?.();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -120,6 +238,20 @@ export function Chat({
   function reset() {
     setMessages([]);
     setError(null);
+  }
+
+  async function runPitchStep(step: { userPrenom: string; prompt: string }) {
+    const u = users.find((x) => x.prenom === step.userPrenom);
+    if (!u || loading) return;
+    if (u.id !== selectedUserId) {
+      setSelectedUserId(u.id);
+      // Reset locally and pass a fresh base, otherwise we'd hit the previous user's history
+      setMessages([]);
+      setError(null);
+      await send(step.prompt, { userIdOverride: u.id, baseMessages: [] });
+    } else {
+      await send(step.prompt, { userIdOverride: u.id });
+    }
   }
 
   return (
@@ -158,18 +290,25 @@ export function Chat({
             {ROLE_LABEL[selectedUser.role] ?? selectedUser.role}
           </Badge>
         )}
-        {messages.length > 0 && (
-          <Button
-            onClick={reset}
-            variant="ghost"
-            size="sm"
-            className="ml-auto text-xs text-slate-500"
-          >
-            <RotateCcw className="h-3 w-3" />
-            Réinitialiser
-          </Button>
-        )}
-        {rightSlot && <div className={messages.length > 0 ? "" : "ml-auto"}>{rightSlot}</div>}
+        <div className="ml-auto flex items-center gap-2">
+          {messages.length > 0 && (
+            <Button
+              onClick={reset}
+              variant="ghost"
+              size="sm"
+              className="text-xs text-slate-500"
+            >
+              <RotateCcw className="h-3 w-3" />
+              Reset
+            </Button>
+          )}
+          <PitchScriptDialog
+            users={users}
+            onRun={runPitchStep}
+            loading={loading}
+          />
+          {rightSlot}
+        </div>
       </div>
 
       {/* Messages — fills remaining space */}

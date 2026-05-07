@@ -1,19 +1,68 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest } from "next/server";
+import Anthropic from "@anthropic-ai/sdk";
 import { prisma } from "@/lib/db";
-import { runChat, type ChatUser } from "@/lib/anthropic-loop";
-import type Anthropic from "@anthropic-ai/sdk";
+import { getMcpClient } from "@/lib/mcp-client";
+import type { ChatUser } from "@/lib/anthropic-loop";
 
 export const runtime = "nodejs";
-export const maxDuration = 60;
+export const maxDuration = 120;
+
+const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
+
+const ROLE_DESCRIPTIONS: Record<string, string> = {
+  medecin: "médecin prescripteur — peut créer un brouillon, demander signature, et signer une ordonnance",
+  ide: "infirmier(ère) libéral(e) — peut créer un brouillon et demander signature, mais N'A PAS le droit de signer",
+  psad_admin: "administrateur du PSAD — peut ajuster manuellement les stocks de matériel",
+};
+
+function buildSystemPrompt(user: ChatUser): string {
+  const etabLine = user.etablissement
+    ? `- Établissement : ${user.etablissement.raisonSociale} (${user.etablissement.type}, FINESS ${user.etablissement.finess}${user.etablissement.ville ? `, ${user.etablissement.ville}` : ""})`
+    : "- Établissement : (non rattaché)";
+
+  return `Tu es l'assistant de Medic, plateforme de coordination patient/médecin/IDE pour le matériel et la médication à domicile (PSAD/HAD).
+
+# Utilisateur connecté
+- Nom : ${user.civilite} ${user.prenom} ${user.nom}${user.specialite ? ` — ${user.specialite}` : ""}
+- Rôle : ${user.role} — ${ROLE_DESCRIPTIONS[user.role] ?? "rôle inconnu"}
+- ID interne : ${user.id}${user.rppsFictif ? `\n- RPPS : ${user.rppsFictif}` : ""}${user.adeliFictif ? `\n- ADELI : ${user.adeliFictif}` : ""}${user.telephone ? `\n- Téléphone : ${user.telephone}` : ""}
+${etabLine}
+
+Quand un tool demande un id utilisateur (demandeur_id, signer_id, requester_id, caller_id), passe TOUJOURS l'ID interne ci-dessus, sauf si l'utilisateur précise explicitement un autre nom.
+
+# Choix du formulaire d'ordonnance
+- **Perfusion à domicile** → create_perfadom_ordonnance (S3327).
+- **Oxygénothérapie à domicile** → create_oah_ordonnance (S3326). OCT (court terme) vs OLT (≥ 15 h/j). Source : concentrateur fixe/portable, O2 liquide/gazeux. Matériel auto-dispensé à signature.
+- **Autres ordonnances** → create_ordonnance_draft.
+- **Renouvellement** → duplicate_ordonnance avec l'ID source.
+
+Pour PERFADOM/OAH, RPPS/téléphone/établissement remplis automatiquement depuis le contexte.
+
+# Création de patient
+- Si l'utilisateur évoque un patient introuvable, propose create_patient avec civilité/nom/prénom/date de naissance.
+
+# Sécurité de la prescription
+- À chaque create_ordonnance_draft, le système calcule automatiquement les alertes (interactions, contre-indications) et les retourne dans safetyCheck.alerts.
+- Mentionne explicitement les alertes critical et warning avec la conduite à tenir suggérée.
+- Tu peux appeler check_prescription_safety PROACTIVEMENT avant de créer le brouillon.
+- Une alerte critique n'empêche pas la signature mais doit être annoncée.
+
+# Règles
+- N'invente JAMAIS un patient, médicament ou machine. Utilise list_patients / list_medications / list_machines pour résoudre les ambiguïtés.
+- Si plusieurs résultats, demande à l'utilisateur de préciser. Ne devine pas.
+- Pour signer une ordonnance, seul un médecin peut le faire. Sinon propose request_signature à un médecin.
+- Pour PERFADOM : si voie d'abord ou mode admin manquants, demande-les. Destinataires en ville par défaut : [patient, pharmacien_ville, prestataire, ide_liberal]. HAD : [patient, had]. Calcule nbPerfusionsTotal si non précisé.
+- Réponds en français, ton professionnel et bref. Termine par un récap concis (1-2 lignes max).`;
+}
 
 export async function POST(req: NextRequest) {
   if (!process.env.ANTHROPIC_API_KEY) {
-    return NextResponse.json(
-      {
+    return new Response(
+      JSON.stringify({
         error:
           "ANTHROPIC_API_KEY non défini. Ajoute-la dans .env puis relance npm run dev.",
-      },
-      { status: 500 },
+      }),
+      { status: 500, headers: { "Content-Type": "application/json" } },
     );
   }
 
@@ -45,23 +94,184 @@ export async function POST(req: NextRequest) {
     },
   });
   if (!user) {
-    return NextResponse.json(
-      { error: "Utilisateur introuvable" },
-      { status: 404 },
-    );
+    return new Response(JSON.stringify({ error: "Utilisateur introuvable" }), {
+      status: 404,
+      headers: { "Content-Type": "application/json" },
+    });
   }
 
-  try {
-    const result = await runChat({
-      user: user as ChatUser,
-      messages: body.messages,
-    });
-    return NextResponse.json(result);
-  } catch (e) {
-    console.error("[/api/chat] error:", e);
-    return NextResponse.json(
-      { error: e instanceof Error ? e.message : String(e) },
-      { status: 500 },
-    );
-  }
+  const stream = new ReadableStream({
+    async start(controller) {
+      const encoder = new TextEncoder();
+      const send = (event: string, data: unknown) => {
+        controller.enqueue(
+          encoder.encode(`data: ${JSON.stringify({ event, data })}\n\n`),
+        );
+      };
+
+      try {
+        const messages: Anthropic.MessageParam[] = [...body.messages];
+        const mcp = await getMcpClient();
+        const { tools: mcpTools } = await mcp.listTools();
+        const tools = mcpTools.map((t, i) => ({
+          name: t.name,
+          description: t.description ?? "",
+          input_schema: t.inputSchema as Anthropic.Tool.InputSchema,
+          ...(i === mcpTools.length - 1
+            ? { cache_control: { type: "ephemeral" as const } }
+            : {}),
+        }));
+        const system: Anthropic.TextBlockParam[] = [
+          {
+            type: "text",
+            text: buildSystemPrompt(user as ChatUser),
+            cache_control: { type: "ephemeral" },
+          },
+        ];
+
+        for (let iter = 0; iter < 10; iter++) {
+          send("turn_start", { iter });
+
+          const apiStream = anthropic.messages.stream({
+            model: process.env.ANTHROPIC_MODEL ?? "claude-sonnet-4-6",
+            max_tokens: 2048,
+            system,
+            tools,
+            messages,
+          });
+
+          let activeBlock:
+            | {
+                type: "text" | "tool_use";
+                id?: string;
+                name?: string;
+                accumulated: string;
+              }
+            | null = null;
+
+          for await (const event of apiStream) {
+            if (event.type === "content_block_start") {
+              if (event.content_block.type === "text") {
+                activeBlock = { type: "text", accumulated: "" };
+                send("text_block_start", {});
+              } else if (event.content_block.type === "tool_use") {
+                activeBlock = {
+                  type: "tool_use",
+                  id: event.content_block.id,
+                  name: event.content_block.name,
+                  accumulated: "",
+                };
+                send("tool_use_start", {
+                  id: event.content_block.id,
+                  name: event.content_block.name,
+                });
+              }
+            } else if (event.type === "content_block_delta") {
+              if (event.delta.type === "text_delta") {
+                send("text_delta", { text: event.delta.text });
+                if (activeBlock?.type === "text") {
+                  activeBlock.accumulated += event.delta.text;
+                }
+              } else if (event.delta.type === "input_json_delta") {
+                if (activeBlock?.type === "tool_use") {
+                  activeBlock.accumulated += event.delta.partial_json;
+                }
+              }
+            } else if (event.type === "content_block_stop") {
+              if (activeBlock?.type === "tool_use") {
+                let input: unknown = {};
+                try {
+                  input = activeBlock.accumulated
+                    ? JSON.parse(activeBlock.accumulated)
+                    : {};
+                } catch {
+                  input = {};
+                }
+                send("tool_use_end", {
+                  id: activeBlock.id,
+                  name: activeBlock.name,
+                  input,
+                });
+              } else if (activeBlock?.type === "text") {
+                send("text_block_end", {});
+              }
+              activeBlock = null;
+            }
+          }
+
+          const finalMessage = await apiStream.finalMessage();
+          messages.push({ role: "assistant", content: finalMessage.content });
+
+          if (finalMessage.stop_reason !== "tool_use") {
+            send("done", { messages, stopReason: finalMessage.stop_reason });
+            controller.close();
+            return;
+          }
+
+          // Execute tool calls
+          const toolUses = finalMessage.content.filter(
+            (c): c is Anthropic.ToolUseBlock => c.type === "tool_use",
+          );
+          const toolResults: Anthropic.ToolResultBlockParam[] =
+            await Promise.all(
+              toolUses.map(async (tu) => {
+                try {
+                  const result = await mcp.callTool({
+                    name: tu.name,
+                    arguments: tu.input as Record<string, unknown>,
+                  });
+                  const text =
+                    (result.content as Array<{ type: string; text?: string }>)[0]
+                      ?.text ?? "";
+                  const isError = result.isError ?? false;
+                  send("tool_result", {
+                    tool_use_id: tu.id,
+                    content: text,
+                    is_error: isError,
+                  });
+                  return {
+                    type: "tool_result" as const,
+                    tool_use_id: tu.id,
+                    content: text,
+                    is_error: isError,
+                  };
+                } catch (e) {
+                  const errText =
+                    e instanceof Error ? e.message : String(e);
+                  send("tool_result", {
+                    tool_use_id: tu.id,
+                    content: errText,
+                    is_error: true,
+                  });
+                  return {
+                    type: "tool_result" as const,
+                    tool_use_id: tu.id,
+                    content: errText,
+                    is_error: true,
+                  };
+                }
+              }),
+            );
+          messages.push({ role: "user", content: toolResults });
+        }
+
+        send("done", { messages, stopReason: "max_iterations" });
+        controller.close();
+      } catch (e) {
+        console.error("[/api/chat] stream error:", e);
+        send("error", {
+          message: e instanceof Error ? e.message : String(e),
+        });
+        controller.close();
+      }
+    },
+  });
+
+  return new Response(stream, {
+    headers: {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
+    },
+  });
 }
