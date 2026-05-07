@@ -1,6 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { Send, RotateCcw, Loader2 } from "lucide-react";
+import { Button } from "./ui/button";
+import { Input } from "./ui/input";
+import { Badge } from "./ui/badge";
+import { cn } from "@/lib/utils";
 
 type User = {
   id: string;
@@ -21,10 +26,10 @@ type Message = {
   content: string | ContentBlock[];
 };
 
-const ROLE_BADGE: Record<string, string> = {
-  medecin: "bg-blue-100 text-blue-800 border-blue-200",
-  ide: "bg-emerald-100 text-emerald-800 border-emerald-200",
-  psad_admin: "bg-amber-100 text-amber-800 border-amber-200",
+const ROLE_VARIANT: Record<string, "primary" | "success" | "warning" | "default"> = {
+  medecin: "primary",
+  ide: "success",
+  psad_admin: "warning",
 };
 
 const ROLE_LABEL: Record<string, string> = {
@@ -130,41 +135,42 @@ export function Chat({
                 setSelectedUserId(u.id);
                 reset();
               }}
-              className={`text-xs px-2.5 py-1 rounded-md border transition flex items-center gap-1.5 ${
+              className={cn(
+                "text-xs px-2.5 py-1 rounded-md border transition flex items-center gap-1.5",
                 active
                   ? "border-slate-900 bg-slate-900 text-white"
-                  : "border-slate-200 hover:border-slate-400 bg-white"
-              }`}
+                  : "border-slate-200 hover:border-slate-400 bg-white",
+              )}
             >
               <span className="font-medium">
                 {u.civilite} {u.prenom} {u.nom}
               </span>
-              <span
-                className={`px-1.5 py-0.5 rounded text-[10px] border ${
-                  active
-                    ? "bg-white/10 text-white border-white/20"
-                    : ROLE_BADGE[u.role] ?? "bg-slate-100"
-                }`}
+              <Badge
+                variant={active ? "outline" : ROLE_VARIANT[u.role] ?? "default"}
+                className={active ? "bg-white/10 text-white border-white/20" : ""}
               >
                 {ROLE_LABEL[u.role] ?? u.role}
-              </span>
+              </Badge>
             </button>
           );
         })}
         {messages.length > 0 && (
-          <button
+          <Button
             onClick={reset}
-            className="ml-auto text-xs text-slate-500 hover:text-slate-700 underline"
+            variant="ghost"
+            size="sm"
+            className="ml-auto text-xs text-slate-500"
           >
+            <RotateCcw className="h-3 w-3" />
             Réinitialiser
-          </button>
+          </Button>
         )}
       </div>
 
       {/* Messages */}
       <div
         ref={scrollRef}
-        className="bg-white rounded-lg border border-slate-200 h-[60vh] overflow-y-auto p-4 space-y-3"
+        className="bg-white rounded-lg border border-slate-200 h-[60vh] lg:h-[calc(100vh-260px)] min-h-[400px] overflow-y-auto p-4 space-y-3"
       >
         {messages.length === 0 && selectedUser && (
           <EmptyState user={selectedUser} onPick={(t) => send(t)} />
@@ -174,7 +180,7 @@ export function Chat({
         ))}
         {loading && (
           <div className="flex items-center gap-2 text-slate-500 text-xs">
-            <span className="inline-block w-2 h-2 rounded-full bg-slate-400 animate-pulse" />
+            <Loader2 className="h-3 w-3 animate-spin" />
             Claude réfléchit…
           </div>
         )}
@@ -186,9 +192,8 @@ export function Chat({
         </div>
       )}
 
-      <div className="bg-white rounded-lg border border-slate-200 p-2 flex gap-2">
-        <input
-          type="text"
+      <div className="bg-white rounded-lg border border-slate-200 p-2 flex gap-2 items-center">
+        <Input
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => {
@@ -203,15 +208,16 @@ export function Chat({
               : "Sélectionne un utilisateur"
           }
           disabled={!selectedUserId || loading}
-          className="flex-1 px-3 py-1.5 outline-none text-sm bg-transparent disabled:text-slate-400"
+          className="border-0 shadow-none focus-visible:ring-0"
         />
-        <button
+        <Button
           onClick={() => void send()}
           disabled={!input.trim() || !selectedUserId || loading}
-          className="px-3.5 py-1.5 bg-slate-900 text-white rounded-md text-sm font-medium disabled:opacity-30"
+          size="default"
         >
+          <Send className="h-4 w-4" />
           Envoyer
-        </button>
+        </Button>
       </div>
     </div>
   );
@@ -249,13 +255,12 @@ function MessageBlock({ message }: { message: Message }) {
     if (typeof message.content === "string") {
       return (
         <div className="flex justify-end">
-          <div className="bg-slate-900 text-white rounded-2xl rounded-tr-sm px-3.5 py-2 max-w-[80%] text-sm whitespace-pre-wrap">
+          <div className="bg-slate-900 text-white rounded-2xl rounded-tr-sm px-3.5 py-2 max-w-[85%] text-sm whitespace-pre-wrap">
             {message.content}
           </div>
         </div>
       );
     }
-    // user message containing tool_results
     return (
       <div className="space-y-1">
         {message.content.map((b, i) =>
@@ -265,11 +270,10 @@ function MessageBlock({ message }: { message: Message }) {
     );
   }
 
-  // assistant
   if (typeof message.content === "string") {
     return (
       <div className="flex justify-start">
-        <div className="bg-slate-100 rounded-2xl rounded-tl-sm px-3.5 py-2 max-w-[80%] text-sm whitespace-pre-wrap">
+        <div className="bg-slate-100 rounded-2xl rounded-tl-sm px-3.5 py-2 max-w-[85%] text-sm whitespace-pre-wrap">
           {message.content}
         </div>
       </div>
@@ -281,7 +285,7 @@ function MessageBlock({ message }: { message: Message }) {
         if (b.type === "text" && b.text) {
           return (
             <div key={i} className="flex justify-start">
-              <div className="bg-slate-100 rounded-2xl rounded-tl-sm px-3.5 py-2 max-w-[80%] text-sm whitespace-pre-wrap">
+              <div className="bg-slate-100 rounded-2xl rounded-tl-sm px-3.5 py-2 max-w-[85%] text-sm whitespace-pre-wrap">
                 {b.text}
               </div>
             </div>

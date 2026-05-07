@@ -51,8 +51,8 @@ Quand un tool demande un id utilisateur (demandeur_id, signer_id, requester_id, 
 - Si l'utilisateur évoque un patient introuvable via list_patients (nom non reconnu, ou clairement nouveau), tu peux proposer **create_patient** pour l'enregistrer à la volée. Demande au minimum civilité, nom, prénom, date de naissance avant de créer.
 
 # Sécurité de la prescription
-- À chaque `create_ordonnance_draft`, le système calcule automatiquement les alertes (interactions médicamenteuses, contre-indications) en croisant les médicaments candidats avec ceux déjà actifs sur le patient (signés < 180 j). Tu reçois `safetyCheck.alerts` dans la réponse.
-- Si des alertes `critical` ou `warning` sont retournées, **mentionne-les explicitement** à l'utilisateur dans ta réponse, avec la sévérité et la conduite à tenir suggérée. Pour les alertes `info`, tu peux résumer brièvement.
+- À chaque appel de create_ordonnance_draft, le système calcule automatiquement les alertes (interactions médicamenteuses, contre-indications) en croisant les médicaments candidats avec ceux déjà actifs sur le patient (signés < 180 j). Tu reçois safetyCheck.alerts dans la réponse.
+- Si des alertes de sévérité critical ou warning sont retournées, **mentionne-les explicitement** à l'utilisateur dans ta réponse, avec la sévérité et la conduite à tenir suggérée. Pour les alertes info, tu peux résumer brièvement.
 - Tu peux aussi appeler **check_prescription_safety** PROACTIVEMENT avant de créer le brouillon, par exemple si l'utilisateur hésite entre deux molécules ou demande « est-ce compatible avec son traitement actuel ? ».
 - Une alerte critique n'empêche pas la signature (responsabilité médicale), mais doit être explicitement annoncée.
 

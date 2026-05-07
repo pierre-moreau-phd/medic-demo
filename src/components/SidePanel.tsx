@@ -1,8 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { Activity, FileText, Loader2, Package, RotateCw } from "lucide-react";
 import { parsePerfadomMetadata } from "@/lib/perfadom";
 import { parseAlerts, type SafetyAlert } from "@/lib/medical-rules";
+import { cn } from "@/lib/utils";
+import { Badge } from "./ui/badge";
+import { Button } from "./ui/button";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
 import { PerfadomModal } from "./PerfadomModal";
 
 type Patient = {
@@ -178,57 +183,72 @@ export function SidePanel({ refreshKey }: { refreshKey: number }) {
   }, [refreshKey]);
 
   return (
-    <div className="bg-white rounded-lg border border-slate-200 flex flex-col h-[calc(100vh-160px)] min-h-[400px]">
-      {/* Tabs */}
-      <div className="flex border-b border-slate-200">
-        {TABS.map((t) => (
-          <button
-            key={t.id}
-            onClick={() => setTab(t.id)}
-            className={`flex-1 text-xs font-medium py-2.5 transition relative ${
-              tab === t.id
-                ? "text-slate-900"
-                : "text-slate-500 hover:text-slate-700"
-            }`}
-          >
-            {t.label}
-            {tab === t.id && (
-              <span className="absolute inset-x-0 -bottom-px h-0.5 bg-slate-900" />
-            )}
-          </button>
-        ))}
-        <button
+    <Tabs
+      value={tab}
+      onValueChange={(v) => setTab(v as TabId)}
+      className="bg-white rounded-lg border border-slate-200 flex flex-col h-full min-h-[400px] lg:h-[calc(100vh-160px)]"
+    >
+      <div className="flex items-center border-b border-slate-200">
+        <TabsList className="flex-1 border-0">
+          <TabsTrigger value="ordonnances" className="gap-1.5">
+            <FileText className="h-3.5 w-3.5" />
+            Ordonnances
+          </TabsTrigger>
+          <TabsTrigger value="stock" className="gap-1.5">
+            <Package className="h-3.5 w-3.5" />
+            Stock
+          </TabsTrigger>
+          <TabsTrigger value="audit" className="gap-1.5">
+            <Activity className="h-3.5 w-3.5" />
+            Audit
+          </TabsTrigger>
+        </TabsList>
+        <Button
           onClick={() => void fetchState()}
-          className="text-xs text-slate-400 hover:text-slate-700 px-2 py-2"
+          variant="ghost"
+          size="icon-sm"
+          className="mx-1 text-slate-400 hover:text-slate-700"
           title="Rafraîchir"
           disabled={loading}
         >
-          {loading ? "…" : "↻"}
-        </button>
+          {loading ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <RotateCw className="h-3.5 w-3.5" />
+          )}
+        </Button>
       </div>
 
-      {/* Content */}
       <div className="flex-1 overflow-y-auto p-3">
         {!state ? (
           <div className="text-xs text-slate-400 text-center py-8">
             Chargement…
           </div>
-        ) : tab === "ordonnances" ? (
-          <OrdonnancesView
-            ordonnances={state.ordonnances}
-            highlightIds={highlights.newOrdo}
-            statusChangedIds={highlights.statusChangedOrdo}
-          />
-        ) : tab === "stock" ? (
-          <StockView
-            machines={state.machines}
-            changedIds={highlights.changedStock}
-          />
         ) : (
-          <AuditView audit={state.audit} highlightIds={highlights.newAudit} />
+          <>
+            <TabsContent value="ordonnances" className="mt-0">
+              <OrdonnancesView
+                ordonnances={state.ordonnances}
+                highlightIds={highlights.newOrdo}
+                statusChangedIds={highlights.statusChangedOrdo}
+              />
+            </TabsContent>
+            <TabsContent value="stock" className="mt-0">
+              <StockView
+                machines={state.machines}
+                changedIds={highlights.changedStock}
+              />
+            </TabsContent>
+            <TabsContent value="audit" className="mt-0">
+              <AuditView
+                audit={state.audit}
+                highlightIds={highlights.newAudit}
+              />
+            </TabsContent>
+          </>
         )}
       </div>
-    </div>
+    </Tabs>
   );
 }
 
