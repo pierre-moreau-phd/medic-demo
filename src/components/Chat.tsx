@@ -5,6 +5,7 @@ import { Send, RotateCcw, Loader2 } from "lucide-react";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Badge } from "./ui/badge";
+import { MicButton } from "./MicButton";
 import { cn } from "@/lib/utils";
 
 type User = {
@@ -213,6 +214,13 @@ export function Chat({
           }
           disabled={!selectedUserId || loading}
           className="border-0 shadow-none focus-visible:ring-0"
+        />
+        <MicButton
+          disabled={!selectedUserId || loading}
+          onTranscript={(text) => {
+            setInput((prev) => (prev ? `${prev} ${text}` : text));
+          }}
+          onError={(msg) => setError(msg)}
         />
         <Button
           onClick={() => void send()}
