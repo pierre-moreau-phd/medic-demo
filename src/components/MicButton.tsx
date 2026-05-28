@@ -129,7 +129,7 @@ export function MicButton({ onTranscript, onError, disabled }: Props) {
       size="icon"
       onClick={start}
       disabled={disabled}
-      title="Dicter (whisper.cpp local)"
+      title="Dicter (Whisper local)"
     >
       <Mic className="h-4 w-4" />
     </Button>
