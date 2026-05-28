@@ -27,7 +27,7 @@ type Props = {
 
 export function PdfDownloadButton({ document, fileName, label = "PDF" }: Props) {
   return (
-    <PDFDownloadLink document={document} fileName={fileName}>
+    <PDFDownloadLink document={document as ReactElement<never>} fileName={fileName}>
       {({ loading, error }) => (
         <Button
           size="sm"

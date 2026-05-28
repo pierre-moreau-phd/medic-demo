@@ -321,7 +321,7 @@ export function PerfadomPdfDocument({
                   key={d}
                   style={[
                     styles.destBox,
-                    metadata.destinataires.includes(d) && styles.destBoxActive,
+                    metadata.destinataires.includes(d) ? styles.destBoxActive : {},
                   ]}
                 >
                   <Text>
@@ -421,7 +421,7 @@ export function OahPdfDocument({
           <View style={styles.blockBody}>
             <View style={styles.cols2}>
               {(["OCT", "OLT"] as const).map((t) => (
-                <View key={t} style={[styles.destBox, metadata.type === t && styles.destBoxActive]}>
+                <View key={t} style={[styles.destBox, metadata.type === t ? styles.destBoxActive : {}]}>
                   <Text>
                     {chk(metadata.type === t)} {OAH_TYPE_LABEL[t]}
                   </Text>
@@ -448,7 +448,7 @@ export function OahPdfDocument({
           <View style={styles.blockBody}>
             <View style={styles.cols2}>
               {(["concentrateur_fixe", "concentrateur_portable", "o2_liquide", "o2_gazeux"] as const).map((s) => (
-                <View key={s} style={[styles.destBox, metadata.source === s && styles.destBoxActive]}>
+                <View key={s} style={[styles.destBox, metadata.source === s ? styles.destBoxActive : {}]}>
                   <Text>
                     {chk(metadata.source === s)} {OAH_SOURCE_LABEL[s]}
                   </Text>
