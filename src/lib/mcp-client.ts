@@ -1,5 +1,8 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import {
+  StdioClientTransport,
+  getDefaultEnvironment,
+} from "@modelcontextprotocol/sdk/client/stdio.js";
 
 type GlobalForMcp = {
   mcpClient?: Client;
@@ -20,6 +23,18 @@ export async function getMcpClient(): Promise<Client> {
     const transport = new StdioClientTransport({
       command: "node_modules/.bin/tsx",
       args: ["src/mcp/server.ts"],
+      // StdioClientTransport ne propage pas l'env parent par défaut.
+      // Le sous-process MCP utilise Prisma -> il lui faut DATABASE_URL.
+      env: {
+        ...getDefaultEnvironment(),
+        ...(process.env.DATABASE_URL && {
+          DATABASE_URL: process.env.DATABASE_URL,
+        }),
+        ...(process.env.ANTHROPIC_API_KEY && {
+          ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
+        }),
+        ...(process.env.NODE_ENV && { NODE_ENV: process.env.NODE_ENV }),
+      },
     });
     const client = new Client({
       name: "medic-demo-chat",
