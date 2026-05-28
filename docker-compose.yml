@@ -1,0 +1,33 @@
+# medic-demo sur le serveur — bind localhost only, exposition via `tailscale serve`.
+# Compat docker-compose v1 (workaround stop+rm+up — cf. doc Docker Compose).
+
+version: "3.8"
+
+services:
+  medic-demo:
+    build: .
+    image: medic-demo:latest
+    container_name: medic-demo
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3001:3000"
+    env_file:
+      - .env.docker
+    environment:
+      DATABASE_URL: "file:/app/data/dev.db"
+      NODE_ENV: production
+      WHISPER_URL: "http://whisper:9000/asr"
+    volumes:
+      - medic-demo-data:/app/data
+    networks:
+      - default
+      - whisper-net
+
+volumes:
+  medic-demo-data:
+
+networks:
+  default:
+  whisper-net:
+    external: true
+    name: whisper-net

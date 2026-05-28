@@ -1,0 +1,15 @@
+node_modules
+.next
+.git
+.gitignore
+.env
+.env.local
+.env.*.local
+.env.docker
+*.log
+*.tsbuildinfo
+.DS_Store
+whisper-models
+prisma/dev.db
+prisma/dev.db-journal
+README.md
