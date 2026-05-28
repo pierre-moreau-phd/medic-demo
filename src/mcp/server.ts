@@ -43,6 +43,67 @@ function errTxt(message: string, extra?: Record<string, unknown>) {
   };
 }
 
+// Adresse postale lisible "rue, CP ville" à partir d'un patient/établissement.
+function formatAdresse(p: {
+  adresse?: string | null;
+  codePostal?: string | null;
+  ville?: string | null;
+}): string {
+  return [p.adresse, [p.codePostal, p.ville].filter(Boolean).join(" ")]
+    .filter(Boolean)
+    .join(", ");
+}
+
+function mapsSearchUrl(query: string): string {
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
+}
+
+function mapsDirectionsUrl(origin: string, destination: string): string {
+  const o = origin ? `&origin=${encodeURIComponent(origin)}` : "";
+  return `https://www.google.com/maps/dir/?api=1${o}&destination=${encodeURIComponent(
+    destination,
+  )}&travelmode=driving`;
+}
+
+const HHMM = (d: Date | string) =>
+  new Date(d).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+
+// Simulation d'envoi d'e-mail : RIEN n'est réellement envoyé. On journalise
+// dans l'audit log et on renvoie le contenu rendu pour affichage dans la démo.
+async function simulateEmailSend(opts: {
+  toolName: string;
+  callerId: string;
+  callerRole: string;
+  from: string;
+  to: string;
+  cc?: string;
+  subject: string;
+  body: string;
+  extra?: Record<string, unknown>;
+}) {
+  const email = {
+    from: opts.from,
+    to: opts.to,
+    ...(opts.cc ? { cc: opts.cc } : {}),
+    subject: opts.subject,
+    body: opts.body,
+    sentAt: new Date().toISOString(),
+  };
+  await logAudit({
+    userId: opts.callerId,
+    role: opts.callerRole,
+    tool: opts.toolName,
+    args: { to: opts.to, subject: opts.subject, ...(opts.extra ?? {}) },
+    result: { simulated: true, to: opts.to, subject: opts.subject },
+  });
+  return txt({
+    ok: true,
+    simulated: true,
+    email,
+    message: `📧 E-mail simulé « envoyé » à ${opts.to} (démo — aucun e-mail réel n'a été émis).`,
+  });
+}
+
 // =====================================================================
 // READ TOOLS
 // =====================================================================
@@ -1718,6 +1779,417 @@ server.registerTool(
       },
     });
     return txt({ count: entries.length, entries });
+  },
+);
+
+// =====================================================================
+// TOURNÉE IDE (visites à domicile) + ITINÉRAIRE
+// =====================================================================
+
+server.registerTool(
+  "list_visites_tournee",
+  {
+    title: "Ma tournée — patients à visiter",
+    description:
+      "Liste les visites à domicile de la tournée d'un IDE. Par défaut, ne renvoie que les visites restantes (non effectuées) — répond à « quels patients/clients me reste-t-il aujourd'hui ? ». Inclut l'adresse de destination de chaque patient.",
+    inputSchema: {
+      ide_id: z.string().describe("ID de l'IDE connecté"),
+      include_done: z
+        .boolean()
+        .optional()
+        .describe("Inclure aussi les visites déjà effectuées (défaut: false)"),
+    },
+  },
+  async (args) => {
+    const { ide_id, include_done } = args;
+    try {
+      const ide = await requireUserWithRole(ide_id, ["ide"]);
+      const visits = await prisma.visit.findMany({
+        where: {
+          ideId: ide.id,
+          status: include_done ? { in: ["planned", "done"] } : "planned",
+        },
+        orderBy: [{ orderIndex: "asc" }, { scheduledFor: "asc" }],
+        include: {
+          patient: {
+            select: {
+              id: true,
+              civilite: true,
+              nom: true,
+              prenom: true,
+              adresse: true,
+              ville: true,
+              codePostal: true,
+              telephoneMobile: true,
+            },
+          },
+        },
+      });
+      const remaining = visits.filter((v) => v.status === "planned").length;
+      const list = visits.map((v) => {
+        const destination = formatAdresse(v.patient);
+        return {
+          visit_id: v.id,
+          status: v.status,
+          heure: HHMM(v.scheduledFor),
+          patient: `${v.patient.civilite} ${v.patient.prenom} ${v.patient.nom}`,
+          patient_id: v.patient.id,
+          telephone: v.patient.telephoneMobile,
+          motif: v.motif,
+          destination,
+          mapsUrl: destination ? mapsSearchUrl(destination) : null,
+        };
+      });
+      return txt({
+        ide: `${ide.civilite} ${ide.prenom} ${ide.nom}`,
+        remaining,
+        total: list.length,
+        visites: list,
+      });
+    } catch (e) {
+      if (e instanceof RbacError) return errTxt(e.message);
+      throw e;
+    }
+  },
+);
+
+server.registerTool(
+  "mark_visite_effectuee",
+  {
+    title: "Marquer une visite comme effectuée",
+    description:
+      "Marque une visite de la tournée comme effectuée (statut 'done'). Réservé à l'IDE propriétaire de la visite. Renvoie le nombre de visites restantes.",
+    inputSchema: {
+      visit_id: z.string(),
+      ide_id: z.string().describe("ID de l'IDE connecté"),
+      notes: z.string().optional().describe("Compte-rendu rapide de la visite"),
+    },
+  },
+  async (args) => {
+    const { visit_id, ide_id, notes } = args;
+    try {
+      const ide = await requireUserWithRole(ide_id, ["ide"]);
+      const visit = await prisma.visit.findUnique({
+        where: { id: visit_id },
+        include: { patient: { select: { civilite: true, nom: true, prenom: true } } },
+      });
+      if (!visit) return errTxt(`Visite ${visit_id} introuvable`);
+      if (visit.ideId !== ide.id) {
+        await logAudit({
+          userId: ide.id,
+          role: ide.role,
+          tool: "mark_visite_effectuee",
+          args,
+          status: "denied",
+          errorMsg: "visite d'un autre IDE",
+        });
+        return errTxt("Cette visite ne fait pas partie de votre tournée.");
+      }
+      if (visit.status === "done") {
+        return txt({
+          ok: true,
+          alreadyDone: true,
+          message: `Visite chez ${visit.patient.civilite} ${visit.patient.nom} déjà marquée effectuée.`,
+        });
+      }
+      const updated = await prisma.visit.update({
+        where: { id: visit_id },
+        data: {
+          status: "done",
+          completedAt: new Date(),
+          ...(notes ? { notes } : {}),
+        },
+      });
+      const remaining = await prisma.visit.count({
+        where: { ideId: ide.id, status: "planned" },
+      });
+      await logAudit({
+        userId: ide.id,
+        role: ide.role,
+        tool: "mark_visite_effectuee",
+        args,
+        result: { id: updated.id, status: updated.status, remaining },
+      });
+      return txt({
+        ok: true,
+        visit: { id: updated.id, status: updated.status },
+        remaining,
+        message: `✅ Visite chez ${visit.patient.civilite} ${visit.patient.nom} effectuée. ${remaining} visite(s) restante(s).`,
+      });
+    } catch (e) {
+      if (e instanceof RbacError) {
+        await logAudit({
+          userId: ide_id,
+          tool: "mark_visite_effectuee",
+          args,
+          status: "denied",
+          errorMsg: e.message,
+        });
+        return errTxt(e.message);
+      }
+      throw e;
+    }
+  },
+);
+
+server.registerTool(
+  "get_itineraire_maps",
+  {
+    title: "Itinéraire vers un patient (Google Maps)",
+    description:
+      "Renvoie l'adresse de destination d'un patient + un lien Google Maps (recherche et itinéraire en voiture). Démo : sur ordinateur on affiche simplement la destination et le lien (pas de navigation embarquée). Fournir patient_id OU visit_id.",
+    inputSchema: {
+      patient_id: z.string().optional().describe("ID du patient destination"),
+      visit_id: z
+        .string()
+        .optional()
+        .describe("ID d'une visite de tournée (le patient en est déduit)"),
+      from_address: z
+        .string()
+        .optional()
+        .describe("Adresse de départ (défaut: le PSAD)"),
+    },
+  },
+  async (args) => {
+    const { patient_id, visit_id, from_address } = args;
+    if (!patient_id && !visit_id) {
+      return errTxt("Fournir patient_id ou visit_id.");
+    }
+    let patientId = patient_id;
+    let visitInfo: { heure: string; motif: string | null } | undefined;
+    if (visit_id) {
+      const visit = await prisma.visit.findUnique({ where: { id: visit_id } });
+      if (!visit) return errTxt(`Visite ${visit_id} introuvable`);
+      patientId = visit.patientId;
+      visitInfo = { heure: HHMM(visit.scheduledFor), motif: visit.motif };
+    }
+    const patient = await prisma.patient.findUnique({
+      where: { id: patientId },
+      select: {
+        civilite: true,
+        nom: true,
+        prenom: true,
+        adresse: true,
+        ville: true,
+        codePostal: true,
+      },
+    });
+    if (!patient) return errTxt(`Patient ${patientId} introuvable`);
+    const destination = formatAdresse(patient);
+    if (!destination) {
+      return errTxt(
+        `Aucune adresse renseignée pour ${patient.civilite} ${patient.nom}.`,
+      );
+    }
+    let origin = from_address ?? "";
+    if (!origin) {
+      const psad = await prisma.etablissement.findFirst({
+        where: { type: "PSAD" },
+      });
+      if (psad) origin = formatAdresse(psad);
+    }
+    return txt({
+      patient: `${patient.civilite} ${patient.prenom} ${patient.nom}`,
+      ...(visitInfo ? { rdv: visitInfo.heure, motif: visitInfo.motif } : {}),
+      destination,
+      origin: origin || null,
+      mapsSearchUrl: mapsSearchUrl(destination),
+      mapsDirectionsUrl: mapsDirectionsUrl(origin, destination),
+      note: "Démo : ouvrez le lien pour visualiser la destination/l'itinéraire (la navigation GPS se ferait sur le mobile de l'IDE).",
+    });
+  },
+);
+
+// =====================================================================
+// E-MAIL SIMULÉ (relances, notifications)
+// =====================================================================
+
+server.registerTool(
+  "send_email",
+  {
+    title: "Envoyer un e-mail (simulé)",
+    description:
+      "Compose et « envoie » un e-mail. DÉMO : l'envoi est SIMULÉ (rien n'est réellement émis), l'action est journalisée. Utile pour notifier un patient, un médecin, une pharmacie, etc.",
+    inputSchema: {
+      caller_id: z.string().describe("ID de l'utilisateur expéditeur"),
+      to: z.string().describe("Destinataire (e-mail ou nom)"),
+      subject: z.string(),
+      body: z.string(),
+      cc: z.string().optional(),
+    },
+  },
+  async (args) => {
+    const { caller_id, to, subject, body, cc } = args;
+    try {
+      const caller = await requireUserWithRole(caller_id, [
+        "medecin",
+        "ide",
+        "psad_admin",
+      ]);
+      const full = await prisma.user.findUnique({
+        where: { id: caller.id },
+        select: { email: true },
+      });
+      return await simulateEmailSend({
+        toolName: "send_email",
+        callerId: caller.id,
+        callerRole: caller.role,
+        from: full?.email ?? `${caller.prenom}.${caller.nom}@medic-demo.fr`,
+        to,
+        cc,
+        subject,
+        body,
+      });
+    } catch (e) {
+      if (e instanceof RbacError) {
+        await logAudit({
+          userId: caller_id,
+          tool: "send_email",
+          args,
+          status: "denied",
+          errorMsg: e.message,
+        });
+        return errTxt(e.message);
+      }
+      throw e;
+    }
+  },
+);
+
+server.registerTool(
+  "relancer_signataire",
+  {
+    title: "Relancer un médecin pour signer une ordonnance",
+    description:
+      "Compose et « envoie » (SIMULÉ) un e-mail de relance au médecin signataire d'une ordonnance en attente, pour qu'il la signe. Utilisé typiquement par l'IDE. Le contenu est généré automatiquement à partir de l'ordonnance (patient, prescription, motif).",
+    inputSchema: {
+      ordonnance_id: z.string(),
+      caller_id: z.string().describe("ID du demandeur (IDE ou médecin)"),
+      signer_id: z
+        .string()
+        .optional()
+        .describe("Forcer un médecin destinataire si l'ordonnance n'en a pas encore"),
+      message: z
+        .string()
+        .optional()
+        .describe("Phrase personnalisée à ajouter à la relance"),
+    },
+  },
+  async (args) => {
+    const { ordonnance_id, caller_id, signer_id, message } = args;
+    try {
+      const caller = await requireUserWithRole(caller_id, ["medecin", "ide"]);
+      const ord = await prisma.ordonnance.findUnique({
+        where: { id: ordonnance_id },
+        include: {
+          patient: true,
+          signer: { include: { etablissement: true } },
+          demandeur: { include: { etablissement: true } },
+          items: { include: { machine: true, medication: true } },
+        },
+      });
+      if (!ord) return errTxt(`Ordonnance ${ordonnance_id} introuvable`);
+
+      // Destinataire : signataire de l'ordonnance, ou override signer_id.
+      let signer = ord.signer;
+      if (signer_id) {
+        const override = await prisma.user.findUnique({
+          where: { id: signer_id },
+          include: { etablissement: true },
+        });
+        if (!override || override.role !== "medecin") {
+          return errTxt("signer_id doit correspondre à un médecin.");
+        }
+        signer = override;
+      }
+      if (!signer) {
+        return errTxt(
+          "Aucun médecin signataire n'est associé à cette ordonnance. Précise signer_id, ou utilise d'abord request_signature.",
+          { status: ord.status },
+        );
+      }
+      if (ord.status === "signed") {
+        return errTxt("Cette ordonnance est déjà signée — relance inutile.");
+      }
+
+      const callerFull = await prisma.user.findUnique({
+        where: { id: caller.id },
+        include: { etablissement: true },
+      });
+
+      const naissance = new Date(ord.patient.dateNaissance).toLocaleDateString(
+        "fr-FR",
+      );
+      const itemsLines = ord.items.map((it) => {
+        if (it.type === "machine" && it.machine) {
+          return `    – ${it.machine.type} ${it.machine.modele}${
+            it.machine.marque ? ` (${it.machine.marque})` : ""
+          } ×${it.quantite}`;
+        }
+        if (it.medication) {
+          return `    – ${it.medication.nomCommercial}${
+            it.medication.dosageDefault ? ` ${it.medication.dosageDefault}` : ""
+          } ×${it.quantite}${it.posologie ? ` — ${it.posologie}` : ""}`;
+        }
+        return "    – (item)";
+      });
+      const prescription = itemsLines.length
+        ? itemsLines.join("\n")
+        : "    – (voir le détail dans Medic)";
+
+      const subject = `[Medic] Relance — ordonnance en attente de votre signature (${ord.patient.civilite} ${ord.patient.nom})`;
+      const callerSignature = callerFull
+        ? `${callerFull.civilite} ${callerFull.prenom} ${callerFull.nom} — ${
+            callerFull.role === "ide" ? "IDE" : "Médecin"
+          }${
+            callerFull.etablissement
+              ? `\n${callerFull.etablissement.raisonSociale}`
+              : ""
+          }`
+        : `${caller.civilite} ${caller.prenom} ${caller.nom}`;
+
+      const body = [
+        `Bonjour ${signer.civilite} ${signer.nom},`,
+        "",
+        "Une ordonnance vous est adressée pour signature et reste en attente :",
+        "",
+        `• Patient : ${ord.patient.civilite} ${ord.patient.prenom} ${ord.patient.nom} (né(e) le ${naissance})`,
+        `• Référence : #${ord.id.slice(-8)}`,
+        `• Type : ${ord.type}`,
+        ...(ord.motif ? [`• Motif : ${ord.motif}`] : []),
+        "• Prescription :",
+        prescription,
+        "",
+        "Pourriez-vous la signer dès que possible afin que le matériel/traitement puisse être dispensé au patient ? La signature se fait directement depuis Medic.",
+        ...(message ? ["", message] : []),
+        "",
+        "Bien cordialement,",
+        callerSignature,
+      ].join("\n");
+
+      return await simulateEmailSend({
+        toolName: "relancer_signataire",
+        callerId: caller.id,
+        callerRole: caller.role,
+        from: callerFull?.email ?? `${caller.prenom}.${caller.nom}@medic-demo.fr`,
+        to: signer.email,
+        subject,
+        body,
+        extra: { ordonnance_id, status: ord.status },
+      });
+    } catch (e) {
+      if (e instanceof RbacError) {
+        await logAudit({
+          userId: caller_id,
+          tool: "relancer_signataire",
+          args,
+          status: "denied",
+          errorMsg: e.message,
+        });
+        return errTxt(e.message);
+      }
+      throw e;
+    }
   },
 );
 

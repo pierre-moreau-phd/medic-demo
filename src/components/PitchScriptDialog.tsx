@@ -89,6 +89,30 @@ const PITCH_STEPS: PitchStep[] = [
       "Claude propose request_signature à un médecin",
     ],
   },
+  {
+    n: 6,
+    userPrenom: "Sophie",
+    description: "L'IDE consulte sa tournée et son itinéraire",
+    prompt:
+      "Quels patients me reste-t-il dans ma tournée aujourd'hui ? Donne-moi l'itinéraire vers le prochain.",
+    highlights: [
+      "list_visites_tournee : visites restantes avec horaire + adresse",
+      "get_itineraire_maps : destination + lien Google Maps cliquable",
+      "Le wedge terrain : l'IDE pilote sa journée à la voix",
+    ],
+  },
+  {
+    n: 7,
+    userPrenom: "Sophie",
+    description: "L'IDE relance le médecin par e-mail (simulé)",
+    prompt:
+      "Relance le Dr Lefèvre par e-mail pour qu'il signe l'ordonnance CPAP en attente de M. Lucien Moreau.",
+    highlights: [
+      "relancer_signataire : e-mail de relance généré automatiquement",
+      "📧 Envoi SIMULÉ (aucun e-mail réel) + journalisé dans l'audit",
+      "Boucle de coordination IDE → médecin sans quitter Medic",
+    ],
+  },
 ];
 
 type Props = {

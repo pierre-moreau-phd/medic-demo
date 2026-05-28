@@ -33,6 +33,7 @@ model Patient {
   updatedAt         DateTime  @updatedAt
 
   ordonnances       Ordonnance[]
+  visites           Visit[]
 }
 
 model User {
@@ -54,6 +55,7 @@ model User {
 
   ordonnancesDemandees Ordonnance[] @relation("Demandeur")
   ordonnancesSignees   Ordonnance[] @relation("Signataire")
+  visitesIde           Visit[]      @relation("VisitIde")
   auditLogs            AuditLog[]
 }
 
@@ -153,6 +155,32 @@ model OrdonnanceItem {
   notes         String?
 
   @@index([ordonnanceId])
+}
+
+// --- Tournée IDE (visites à domicile) ---
+
+model Visit {
+  id           String    @id @default(cuid())
+
+  patient      Patient   @relation(fields: [patientId], references: [id])
+  patientId    String
+
+  ide          User      @relation("VisitIde", fields: [ideId], references: [id])
+  ideId        String
+
+  status       String    @default("planned") // 'planned' | 'done' | 'cancelled'
+  scheduledFor DateTime  // créneau prévu de la visite
+  orderIndex   Int       @default(0) // ordre dans la tournée du jour
+  motif        String?   // soin prévu (changement tubulure, contrôle O2, réfection pansement…)
+  notes        String?
+
+  completedAt  DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([ideId])
+  @@index([patientId])
+  @@index([status])
 }
 
 // --- Audit log (transparence IA) ---

@@ -190,6 +190,7 @@ const NAMED_PATIENTS: Array<{
 async function main() {
   console.log("🧹 Reset des tables...");
   await prisma.auditLog.deleteMany();
+  await prisma.visit.deleteMany();
   await prisma.ordonnanceItem.deleteMany();
   await prisma.ordonnance.deleteMany();
   await prisma.medication.deleteMany();
@@ -244,23 +245,28 @@ async function main() {
 
   // --- Patients nommés (scénarios démo précis) ---
   console.log("🧑 Seed patients nommés...");
-  for (const p of NAMED_PATIENTS) {
-    await prisma.patient.create({
-      data: {
-        civilite: p.civilite,
-        nom: p.nom,
-        prenom: p.prenom,
-        dateNaissance: new Date(p.dateNaissance),
-        numeroSecuFictif: `${p.civilite === "Mme" ? "2" : "1"}${faker.string.numeric(12)}`,
-        telephoneMobile: `06${faker.string.numeric(8)}`,
-        adresse: faker.location.streetAddress(),
-        ville: p.ville,
-        codePostal: p.codePostal,
-        poidsKg: p.poidsKg,
-        tailleCm: faker.number.int({ min: 155, max: 190 }),
-      },
-    });
-  }
+  const namedPatientsCreated = await Promise.all(
+    NAMED_PATIENTS.map((p) =>
+      prisma.patient.create({
+        data: {
+          civilite: p.civilite,
+          nom: p.nom,
+          prenom: p.prenom,
+          dateNaissance: new Date(p.dateNaissance),
+          numeroSecuFictif: `${p.civilite === "Mme" ? "2" : "1"}${faker.string.numeric(12)}`,
+          telephoneMobile: `06${faker.string.numeric(8)}`,
+          adresse: faker.location.streetAddress(),
+          ville: p.ville,
+          codePostal: p.codePostal,
+          poidsKg: p.poidsKg,
+          tailleCm: faker.number.int({ min: 155, max: 190 }),
+        },
+      })
+    )
+  );
+  const namedByNom = Object.fromEntries(
+    namedPatientsCreated.map((p) => [p.nom, p]),
+  );
 
   // --- Patients fictifs Faker ---
   console.log("🧑 Seed 50 patients fictifs...");
@@ -398,6 +404,84 @@ async function main() {
     });
   }
 
+  // --- Ordonnance en attente de signature (scénario démo "relance") ---
+  // Demandée par l'IDE Sophie, à signer par le Dr Lefèvre : sert au tool
+  // relancer_signataire (l'IDE relance le médecin par e-mail).
+  console.log("✉️  Seed ordonnance en attente de signature (démo relance)...");
+  const sophieUser = ides.find((u) => u.nom === "Dubois") ?? ides[0];
+  const camilleUser = ides.find((u) => u.nom === "Roux") ?? ides[1] ?? ides[0];
+  const drLefevre = medecins.find((u) => u.nom === "Lefèvre") ?? medecins[0];
+  const cpapMachine =
+    machinesCreated.find((m) => m.modele === "AirSense 11") ??
+    machinesCreated.find((m) => m.type === "CPAP");
+  await prisma.ordonnance.create({
+    data: {
+      patientId: namedByNom["MOREAU"].id,
+      demandeurId: sophieUser.id,
+      signerId: drLefevre.id,
+      status: "pending_signature",
+      motif: "Initiation PPC — apnée du sommeil sévère (IAH 42)",
+      createdAt: new Date(),
+      items: cpapMachine
+        ? { create: [{ type: "machine", machineId: cpapMachine.id, quantite: 1, dureeJours: 365 }] }
+        : undefined,
+    },
+  });
+
+  // --- Tournées IDE du jour (visites à domicile) ---
+  console.log("🚗 Seed tournées IDE...");
+  function todayAt(h: number, m: number): Date {
+    const d = new Date();
+    d.setHours(h, m, 0, 0);
+    return d;
+  }
+  // Patients fictifs supplémentaires pour étoffer les tournées
+  const extraSophie = patientsCreated.slice(0, 1);
+  const extraCamille = patientsCreated.slice(1, 4);
+
+  type VisitSeed = {
+    patientId: string;
+    ideId: string;
+    heure: [number, number];
+    motif: string;
+    status?: "planned" | "done";
+  };
+  const visitSeeds: VisitSeed[] = [
+    // Tournée de Sophie Dubois — la 1re visite est déjà effectuée
+    { patientId: namedByNom["KERVAL"].id, ideId: sophieUser.id, heure: [8, 30], motif: "Réfection pansement + contrôle perfusion sous-cutanée", status: "done" },
+    { patientId: namedByNom["MOREAU"].id, ideId: sophieUser.id, heure: [9, 45], motif: "Changement de tubulure et de masque CPAP" },
+    { patientId: namedByNom["BERNARD"].id, ideId: sophieUser.id, heure: [11, 0], motif: "Contrôle oxygénothérapie longue durée (débit + saturation)" },
+    ...(extraSophie[0] ? [{ patientId: extraSophie[0].id, ideId: sophieUser.id, heure: [14, 0] as [number, number], motif: "Surveillance glycémie + injection d'insuline" }] : []),
+    { patientId: namedByNom["MARTIN"].id, ideId: sophieUser.id, heure: [15, 30], motif: "Soins pédiatriques à domicile" },
+    // Tournée de Camille Roux
+    ...extraCamille.map((p, i) => ({
+      patientId: p.id,
+      ideId: camilleUser.id,
+      heure: [9 + i * 2, 0] as [number, number],
+      motif: faker.helpers.arrayElement([
+        "Changement de cathéter et pansement",
+        "Contrôle pompe à nutrition entérale",
+        "Prélèvement sanguin à domicile",
+        "Administration d'antibiothérapie IV",
+      ]),
+    })),
+  ];
+  await Promise.all(
+    visitSeeds.map((v, idx) =>
+      prisma.visit.create({
+        data: {
+          patientId: v.patientId,
+          ideId: v.ideId,
+          scheduledFor: todayAt(v.heure[0], v.heure[1]),
+          orderIndex: idx,
+          motif: v.motif,
+          status: v.status ?? "planned",
+          completedAt: v.status === "done" ? todayAt(v.heure[0], v.heure[1] + 20) : null,
+        },
+      })
+    )
+  );
+
   // --- Audit log seed (quelques entrées d'exemple) ---
   console.log("📝 Seed audit log...");
   await prisma.auditLog.createMany({
@@ -420,6 +504,7 @@ async function main() {
     medications: await prisma.medication.count(),
     ordonnances: await prisma.ordonnance.count(),
     ordonnanceItems: await prisma.ordonnanceItem.count(),
+    visites: await prisma.visit.count(),
     auditLogs: await prisma.auditLog.count(),
   };
   console.log("\n✅ Seed terminé :");

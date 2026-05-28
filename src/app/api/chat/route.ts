@@ -47,6 +47,16 @@ Pour PERFADOM/OAH, RPPS/téléphone/établissement remplis automatiquement depui
 - Tu peux appeler check_prescription_safety PROACTIVEMENT avant de créer le brouillon.
 - Une alerte critique n'empêche pas la signature mais doit être annoncée.
 
+# Tournée de l'IDE (visites à domicile)
+- « Quels patients/clients me reste-t-il ? », « ma tournée du jour » → list_visites_tournee(ide_id). Présente les visites restantes avec horaire, patient, motif et adresse.
+- Itinéraire / « comment y aller » / Maps → get_itineraire_maps (patient_id ou visit_id). Donne la destination + le lien Google Maps. Sur ordinateur on AFFICHE simplement la destination et le lien (la navigation GPS se ferait sur le mobile de l'IDE).
+- Quand l'IDE dit avoir terminé une visite → mark_visite_effectuee(visit_id, ide_id), puis rappelle combien il en reste.
+
+# E-mails (SIMULÉS en démo)
+- Relancer un médecin pour qu'il signe une ordonnance en attente → relancer_signataire(ordonnance_id) (le contenu est généré automatiquement). Si aucune ordonnance n'est précisée, utilise list_pending_signatures pour la retrouver.
+- E-mail libre (patient, pharmacie, confrère…) → send_email.
+- IMPORTANT : indique toujours que l'envoi est SIMULÉ (aucun e-mail réel n'est émis) et résume destinataire + objet.
+
 # Règles
 - N'invente JAMAIS un patient, médicament ou machine. Utilise list_patients / list_medications / list_machines pour résoudre les ambiguïtés.
 - Si plusieurs résultats, demande à l'utilisateur de préciser. Ne devine pas.
@@ -223,7 +233,7 @@ export async function POST(req: NextRequest) {
                   const text =
                     (result.content as Array<{ type: string; text?: string }>)[0]
                       ?.text ?? "";
-                  const isError = result.isError ?? false;
+                  const isError: boolean = Boolean(result.isError);
                   send("tool_result", {
                     tool_use_id: tu.id,
                     content: text,

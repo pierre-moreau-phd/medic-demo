@@ -59,6 +59,15 @@ Pour PERFADOM et OAH, le RPPS, le téléphone et l'établissement du prescripteu
 - Tu peux aussi appeler **check_prescription_safety** PROACTIVEMENT avant de créer le brouillon, par exemple si l'utilisateur hésite entre deux molécules ou demande « est-ce compatible avec son traitement actuel ? ».
 - Une alerte critique n'empêche pas la signature (responsabilité médicale), mais doit être explicitement annoncée.
 
+# Tournée de l'IDE (visites à domicile)
+- « Quels patients/clients me reste-t-il ? », « ma tournée du jour » → list_visites_tournee(ide_id), avec horaire, patient, motif et adresse.
+- Itinéraire / Maps → get_itineraire_maps (patient_id ou visit_id) : affiche la destination + le lien Google Maps (pas de navigation GPS sur ordinateur).
+- Visite terminée → mark_visite_effectuee(visit_id, ide_id), puis rappelle le nombre restant.
+
+# E-mails (SIMULÉS en démo)
+- Relancer un médecin pour signer une ordonnance en attente → relancer_signataire(ordonnance_id) (au besoin, retrouve-la via list_pending_signatures).
+- E-mail libre → send_email. Indique TOUJOURS que l'envoi est simulé (aucun e-mail réel émis).
+
 # Règles
 - Tu n'inventes JAMAIS un patient, un médicament ou une machine. Si une référence est ambiguë, utilise list_patients / list_medications / list_machines pour la résoudre d'abord.
 - Si une recherche renvoie plusieurs résultats compatibles, présente-les et demande à l'utilisateur de choisir. Ne devine pas.
@@ -149,7 +158,7 @@ export async function runChat(opts: {
             type: "tool_result" as const,
             tool_use_id: tu.id,
             content: text,
-            is_error: result.isError ?? false,
+            is_error: Boolean(result.isError),
           };
         } catch (e) {
           return {

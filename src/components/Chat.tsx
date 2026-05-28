@@ -47,9 +47,10 @@ const EXAMPLES: Record<string, string[]> = {
     "Crée et signe une ordonnance Doliprane 1g pour le premier patient",
   ],
   ide: [
-    "Quels CPAP avec stock dispo ? Crée une ordonnance pour le 1er patient et demande signature à Marie",
-    "Liste les patients dont le nom commence par 'Mart'",
-    "Ordonne une Ventoline pour le premier patient et tente de signer",
+    "Quels patients me reste-t-il dans ma tournée aujourd'hui ?",
+    "Donne-moi l'itinéraire vers mon prochain patient",
+    "Relance le médecin pour qu'il signe l'ordonnance en attente",
+    "Quels CPAP en stock ? Crée une ordonnance pour M. Kerval et demande signature à Marie",
   ],
   psad_admin: [
     "Stock par type de machine",
@@ -401,6 +402,32 @@ function EmptyState({
   );
 }
 
+const URL_RE = /(https?:\/\/[^\s]+)/g;
+
+// Rend cliquables les URLs (ex : liens Google Maps) dans le texte de l'assistant.
+function Linkify({ text }: { text: string }) {
+  const parts = text.split(URL_RE);
+  return (
+    <>
+      {parts.map((part, i) =>
+        /^https?:\/\//.test(part) ? (
+          <a
+            key={i}
+            href={part}
+            target="_blank"
+            rel="noreferrer"
+            className="text-blue-600 underline break-all hover:text-blue-800"
+          >
+            {part}
+          </a>
+        ) : (
+          part
+        ),
+      )}
+    </>
+  );
+}
+
 function MessageBlock({ message }: { message: Message }) {
   if (message.role === "user") {
     if (typeof message.content === "string") {
@@ -425,7 +452,7 @@ function MessageBlock({ message }: { message: Message }) {
     return (
       <div className="flex justify-start">
         <div className="bg-slate-100 rounded-2xl rounded-tl-sm px-3.5 py-2 max-w-[85%] text-sm whitespace-pre-wrap">
-          {message.content}
+          <Linkify text={message.content} />
         </div>
       </div>
     );
@@ -437,7 +464,7 @@ function MessageBlock({ message }: { message: Message }) {
           return (
             <div key={i} className="flex justify-start">
               <div className="bg-slate-100 rounded-2xl rounded-tl-sm px-3.5 py-2 max-w-[85%] text-sm whitespace-pre-wrap">
-                {b.text}
+                <Linkify text={b.text} />
               </div>
             </div>
           );
