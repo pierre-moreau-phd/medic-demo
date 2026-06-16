@@ -14,3 +14,6 @@ next-env.d.ts
 prisma/dev.db
 prisma/dev.db-journal
 whisper-models/
+
+# secret Basic Auth du reverse-proxy (généré, ne pas committer)
+nginx/.htpasswd
