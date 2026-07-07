@@ -150,7 +150,10 @@ const ETABLISSEMENTS: Array<{
   },
 ];
 
+// Les ids sont STABLES d'un reseed à l'autre : les URLs de fiches, liens de
+// conversations et signets restent valides après une réinitialisation.
 const USERS: Array<{
+  id: string;
   role: string;
   civilite: string;
   nom: string;
@@ -160,17 +163,25 @@ const USERS: Array<{
   rppsFictif?: string;
   adeliFictif?: string;
   specialite?: string;
+  adresse?: string;
+  ville?: string;
+  codePostal?: string;
   etablissement: "psad" | "chu";
+  // pour role=secretaire : nom du médecin de rattachement
+  secretaireDeNom?: string;
 }> = [
-  { role: "medecin", civilite: "Dr.", nom: "Lefèvre", prenom: "Marie", email: "marie.lefevre@medic-demo.fr", telephone: "0353018001", rppsFictif: "10001234567", specialite: "Médecine générale", etablissement: "chu" },
-  { role: "medecin", civilite: "Dr.", nom: "Petit", prenom: "Hugo", email: "hugo.petit@medic-demo.fr", telephone: "0353018002", rppsFictif: "10001234568", specialite: "Pneumologie", etablissement: "chu" },
-  { role: "ide", civilite: "Mme", nom: "Dubois", prenom: "Sophie", email: "sophie.dubois@medic-demo.fr", telephone: "0353010010", adeliFictif: "807701111", etablissement: "psad" },
-  { role: "ide", civilite: "Mme", nom: "Roux", prenom: "Camille", email: "camille.roux@medic-demo.fr", telephone: "0353010011", adeliFictif: "807702222", etablissement: "psad" },
-  { role: "psad_admin", civilite: "M.", nom: "Garcia", prenom: "Jean-Luc", email: "jl.garcia@medic-demo.fr", telephone: "0353010099", etablissement: "psad" },
+  { id: "user-lefevre", role: "medecin", civilite: "Dr.", nom: "Lefèvre", prenom: "Marie", email: "marie.lefevre@medic-demo.fr", telephone: "0353018001", rppsFictif: "10001234567", specialite: "Médecine générale", adresse: "Cabinet médical — 23 place de l'Exemple", ville: "Amiens", codePostal: "80000", etablissement: "chu" },
+  { id: "user-petit", role: "medecin", civilite: "Dr.", nom: "Petit", prenom: "Hugo", email: "hugo.petit@medic-demo.fr", telephone: "0353018002", rppsFictif: "10001234568", specialite: "Pneumologie", adresse: "Hôpital Démo Picardie — Service de pneumologie, 10 avenue de l'Exemple", ville: "Amiens", codePostal: "80054", etablissement: "chu" },
+  { id: "user-dubois", role: "ide", civilite: "Mme", nom: "Dubois", prenom: "Sophie", email: "sophie.dubois@medic-demo.fr", telephone: "0353010010", adeliFictif: "807701111", etablissement: "psad" },
+  { id: "user-roux", role: "ide", civilite: "Mme", nom: "Roux", prenom: "Camille", email: "camille.roux@medic-demo.fr", telephone: "0353010011", adeliFictif: "807702222", etablissement: "psad" },
+  { id: "user-garcia", role: "psad_admin", civilite: "M.", nom: "Garcia", prenom: "Jean-Luc", email: "jl.garcia@medic-demo.fr", telephone: "0353010099", etablissement: "psad" },
+  { id: "user-marchand", role: "secretaire", civilite: "Mme", nom: "Marchand", prenom: "Nathalie", email: "nathalie.marchand@medic-demo.fr", telephone: "0353018003", etablissement: "chu", secretaireDeNom: "Lefèvre" },
+  { id: "user-benali", role: "secretaire", civilite: "M.", nom: "Benali", prenom: "Karim", email: "karim.benali@medic-demo.fr", telephone: "0353018004", etablissement: "chu", secretaireDeNom: "Petit" },
 ];
 
 // Patients nommés (utilisés pour les scénarios démo précis : PERFADOM, etc.)
 const NAMED_PATIENTS: Array<{
+  id: string;
   civilite: string;
   nom: string;
   prenom: string;
@@ -178,11 +189,13 @@ const NAMED_PATIENTS: Array<{
   poidsKg?: number;
   ville: string;
   codePostal: string;
+  // nom du médecin traitant (résolu vers son id au seed)
+  medecinTraitant: string;
 }> = [
-  { civilite: "M.", nom: "KERVAL", prenom: "Paul", dateNaissance: "1955-06-20", poidsKg: 78, ville: "Amiens", codePostal: "80000" },
-  { civilite: "Mme", nom: "BERNARD", prenom: "Hélène", dateNaissance: "1948-11-04", poidsKg: 62, ville: "Abbeville", codePostal: "80100" },
-  { civilite: "M.", nom: "MOREAU", prenom: "Lucien", dateNaissance: "1942-07-18", poidsKg: 71, ville: "Amiens", codePostal: "80000" },
-  { civilite: "Mlle", nom: "MARTIN", prenom: "Léa", dateNaissance: "2018-04-22", poidsKg: 28, ville: "Amiens", codePostal: "80000" },
+  { id: "pat-kerval", civilite: "M.", nom: "KERVAL", prenom: "Paul", dateNaissance: "1955-06-20", poidsKg: 78, ville: "Amiens", codePostal: "80000", medecinTraitant: "Lefèvre" },
+  { id: "pat-bernard", civilite: "Mme", nom: "BERNARD", prenom: "Hélène", dateNaissance: "1948-11-04", poidsKg: 62, ville: "Abbeville", codePostal: "80100", medecinTraitant: "Petit" },
+  { id: "pat-moreau", civilite: "M.", nom: "MOREAU", prenom: "Lucien", dateNaissance: "1942-07-18", poidsKg: 71, ville: "Amiens", codePostal: "80000", medecinTraitant: "Lefèvre" },
+  { id: "pat-martin", civilite: "Mlle", nom: "MARTIN", prenom: "Léa", dateNaissance: "2018-04-22", poidsKg: 28, ville: "Amiens", codePostal: "80000", medecinTraitant: "Lefèvre" },
 ];
 
 // --- Seed ---
@@ -193,6 +206,9 @@ async function main() {
   await prisma.visit.deleteMany();
   await prisma.ordonnanceItem.deleteMany();
   await prisma.ordonnance.deleteMany();
+  await prisma.constante.deleteMany();
+  await prisma.commentaire.deleteMany();
+  await prisma.suiviRdv.deleteMany();
   await prisma.medication.deleteMany();
   await prisma.machine.deleteMany();
   await prisma.user.deleteMany();
@@ -205,6 +221,7 @@ async function main() {
   for (const e of ETABLISSEMENTS) {
     const created = await prisma.etablissement.create({
       data: {
+        id: `etab-${e.key}`,
         type: e.type,
         raisonSociale: e.raisonSociale,
         adresse: e.adresse,
@@ -220,10 +237,11 @@ async function main() {
 
   // --- Users (rattachés aux établissements) ---
   console.log("👥 Seed users...");
-  const users = await Promise.all(
-    USERS.map((u) =>
+  const usersBase = await Promise.all(
+    USERS.filter((u) => u.role !== "secretaire").map((u) =>
       prisma.user.create({
         data: {
+          id: u.id,
           role: u.role,
           civilite: u.civilite,
           nom: u.nom,
@@ -233,6 +251,9 @@ async function main() {
           rppsFictif: u.rppsFictif,
           adeliFictif: u.adeliFictif,
           specialite: u.specialite,
+          adresse: u.adresse,
+          ville: u.ville,
+          codePostal: u.codePostal,
           signaturePubKeyFake:
             u.role === "medecin" ? `fake-pubkey-${u.nom.toLowerCase()}` : null,
           etablissementId: etabs[u.etablissement].id,
@@ -240,8 +261,28 @@ async function main() {
       })
     )
   );
-  const medecins = users.filter((u) => u.role === "medecin");
-  const ides = users.filter((u) => u.role === "ide");
+  const medecins = usersBase.filter((u) => u.role === "medecin");
+  const ides = usersBase.filter((u) => u.role === "ide");
+
+  // Secrétaires : créées après les médecins pour pouvoir les rattacher.
+  const secretaires = await Promise.all(
+    USERS.filter((u) => u.role === "secretaire").map((u) =>
+      prisma.user.create({
+        data: {
+          id: u.id,
+          role: u.role,
+          civilite: u.civilite,
+          nom: u.nom,
+          prenom: u.prenom,
+          email: u.email,
+          telephone: u.telephone,
+          etablissementId: etabs[u.etablissement].id,
+          secretaireDeId: medecins.find((m) => m.nom === u.secretaireDeNom)?.id,
+        },
+      })
+    )
+  );
+  const users = [...usersBase, ...secretaires];
 
   // --- Patients nommés (scénarios démo précis) ---
   console.log("🧑 Seed patients nommés...");
@@ -249,6 +290,7 @@ async function main() {
     NAMED_PATIENTS.map((p) =>
       prisma.patient.create({
         data: {
+          id: p.id,
           civilite: p.civilite,
           nom: p.nom,
           prenom: p.prenom,
@@ -260,6 +302,7 @@ async function main() {
           codePostal: p.codePostal,
           poidsKg: p.poidsKg,
           tailleCm: faker.number.int({ min: 155, max: 190 }),
+          medecinTraitantId: medecins.find((m) => m.nom === p.medecinTraitant)?.id,
         },
       })
     )
@@ -296,6 +339,7 @@ async function main() {
           groupeSanguin: faker.helpers.maybe(() => faker.helpers.arrayElement(groupes), { probability: 0.5 }) ?? null,
           poidsKg: parseFloat(faker.number.float({ min: 45, max: 120, fractionDigits: 1 }).toFixed(1)),
           tailleCm: faker.number.int({ min: 150, max: 195 }),
+          medecinTraitantId: faker.helpers.arrayElement(medecins).id,
         },
       });
     })
@@ -416,6 +460,7 @@ async function main() {
     machinesCreated.find((m) => m.type === "CPAP");
   await prisma.ordonnance.create({
     data: {
+      id: "ord-pending-moreau",
       patientId: namedByNom["MOREAU"].id,
       demandeurId: sophieUser.id,
       signerId: drLefevre.id,
@@ -482,6 +527,177 @@ async function main() {
     )
   );
 
+  // --- Constantes vitales (historique de suivi) ---
+  console.log("🩺 Seed constantes vitales...");
+  const daysAgo = (n: number, h = 9, m = 0): Date => {
+    const d = new Date();
+    d.setDate(d.getDate() - n);
+    d.setHours(h, m, 0, 0);
+    return d;
+  };
+  const drPetit = medecins.find((u) => u.nom === "Petit") ?? medecins[0];
+  const moreau = namedByNom["MOREAU"];
+  const bernard = namedByNom["BERNARD"];
+  const kerval = namedByNom["KERVAL"];
+  const martin = namedByNom["MARTIN"];
+
+  // Patients nommés : séries cohérentes avec leur scénario clinique.
+  await prisma.constante.createMany({
+    data: [
+      // MOREAU — initiation PPC : SpO2 et tension s'améliorent
+      { patientId: moreau.id, mesureParId: sophieUser.id, mesureLe: daysAgo(56), poidsKg: 71.4, tailleCm: 172, temperatureC: 36.8, tensionSystolique: 152, tensionDiastolique: 88, frequenceCardiaque: 78, spo2: 92, note: "Bilan d'inclusion avant mise sous PPC." },
+      { patientId: moreau.id, mesureParId: sophieUser.id, mesureLe: daysAgo(42), poidsKg: 71.2, temperatureC: 36.6, tensionSystolique: 149, tensionDiastolique: 87, frequenceCardiaque: 76, spo2: 93 },
+      { patientId: moreau.id, mesureParId: drLefevre.id, mesureLe: daysAgo(28), poidsKg: 71.0, temperatureC: 36.7, tensionSystolique: 146, tensionDiastolique: 85, frequenceCardiaque: 74, spo2: 94, note: "Consultation de suivi — bonne observance rapportée." },
+      { patientId: moreau.id, mesureParId: sophieUser.id, mesureLe: daysAgo(14), poidsKg: 70.8, temperatureC: 36.5, tensionSystolique: 144, tensionDiastolique: 84, frequenceCardiaque: 72, spo2: 95, note: "Fuites masque en baisse après changement de taille." },
+      { patientId: moreau.id, mesureParId: sophieUser.id, mesureLe: daysAgo(2, 9, 45), poidsKg: 70.6, temperatureC: 36.6, tensionSystolique: 141, tensionDiastolique: 83, frequenceCardiaque: 70, spo2: 95 },
+      // BERNARD — O2 longue durée (BPCO) : SpO2 basse, épisode d'encombrement résolu
+      { patientId: bernard.id, mesureParId: sophieUser.id, mesureLe: daysAgo(45), poidsKg: 62.0, tailleCm: 158, temperatureC: 36.9, tensionSystolique: 138, tensionDiastolique: 82, frequenceCardiaque: 84, spo2: 90, note: "O2 1,5 L/min — saturation cible 88-92 %." },
+      { patientId: bernard.id, mesureParId: sophieUser.id, mesureLe: daysAgo(30), poidsKg: 61.8, temperatureC: 36.8, tensionSystolique: 136, tensionDiastolique: 80, frequenceCardiaque: 82, spo2: 91 },
+      { patientId: bernard.id, mesureParId: sophieUser.id, mesureLe: daysAgo(14), poidsKg: 61.6, temperatureC: 37.9, tensionSystolique: 140, tensionDiastolique: 84, frequenceCardiaque: 88, spo2: 88, note: "Encombrement bronchique fébrile — médecin traitant prévenu." },
+      { patientId: bernard.id, mesureParId: sophieUser.id, mesureLe: daysAgo(7), poidsKg: 61.5, temperatureC: 37.1, tensionSystolique: 137, tensionDiastolique: 82, frequenceCardiaque: 84, spo2: 90, note: "Nette amélioration sous kiné respiratoire." },
+      { patientId: bernard.id, mesureParId: sophieUser.id, mesureLe: daysAgo(1, 11), poidsKg: 61.4, temperatureC: 36.7, tensionSystolique: 135, tensionDiastolique: 80, frequenceCardiaque: 82, spo2: 91 },
+      // KERVAL — antibiothérapie IV : fièvre qui régresse
+      { patientId: kerval.id, mesureParId: sophieUser.id, mesureLe: daysAgo(10), poidsKg: 78.2, temperatureC: 38.4, tensionSystolique: 128, tensionDiastolique: 76, frequenceCardiaque: 92, spo2: 96, note: "Fièvre — début d'antibiothérapie IV." },
+      { patientId: kerval.id, mesureParId: sophieUser.id, mesureLe: daysAgo(7), poidsKg: 78.0, temperatureC: 37.6, tensionSystolique: 130, tensionDiastolique: 78, frequenceCardiaque: 84, spo2: 97 },
+      { patientId: kerval.id, mesureParId: sophieUser.id, mesureLe: daysAgo(5), temperatureC: 37.2, tensionSystolique: 129, tensionDiastolique: 77, frequenceCardiaque: 80, spo2: 97 },
+      { patientId: kerval.id, mesureParId: sophieUser.id, mesureLe: daysAgo(3), temperatureC: 36.9, tensionSystolique: 131, tensionDiastolique: 78, frequenceCardiaque: 76, spo2: 98, note: "Apyrétique depuis 48 h." },
+      { patientId: kerval.id, mesureParId: sophieUser.id, mesureLe: daysAgo(0, 8, 50), poidsKg: 77.8, temperatureC: 36.8, tensionSystolique: 130, tensionDiastolique: 78, frequenceCardiaque: 74, spo2: 98 },
+      // MARTIN Léa — pédiatrie
+      { patientId: martin.id, mesureParId: sophieUser.id, mesureLe: daysAgo(21), poidsKg: 28.2, tailleCm: 128, temperatureC: 36.8, frequenceCardiaque: 96, spo2: 98 },
+      { patientId: martin.id, mesureParId: sophieUser.id, mesureLe: daysAgo(7), poidsKg: 28.4, temperatureC: 37.0, frequenceCardiaque: 92, spo2: 99, note: "Enfant en forme, soins bien tolérés." },
+    ],
+  });
+
+  // Patients fictifs : 0 à 3 mesures récentes chacun
+  const constantesFaker = patientsCreated.flatMap((p) => {
+    const n = faker.helpers.arrayElement([0, 0, 0, 0, 1, 1, 1, 2, 2, 3]);
+    return Array.from({ length: n }).map((_, i) => {
+      const sys = faker.number.int({ min: 108, max: 168 });
+      return {
+        patientId: p.id,
+        mesureParId: faker.helpers.arrayElement(ides).id,
+        mesureLe: faker.date.recent({ days: 90 }),
+        poidsKg: p.poidsKg != null ? parseFloat((p.poidsKg + faker.number.float({ min: -1.5, max: 1.5, fractionDigits: 1 })).toFixed(1)) : undefined,
+        tailleCm: i === 0 && p.tailleCm != null ? p.tailleCm : undefined,
+        temperatureC: parseFloat(faker.number.float({ min: 36.2, max: 37.6, fractionDigits: 1 }).toFixed(1)),
+        tensionSystolique: sys,
+        tensionDiastolique: faker.number.int({ min: 62, max: Math.min(sys - 30, 96) }),
+        frequenceCardiaque: faker.number.int({ min: 56, max: 92 }),
+        spo2: faker.helpers.maybe(() => faker.number.int({ min: 93, max: 99 }), { probability: 0.6 }),
+      };
+    });
+  });
+  await prisma.constante.createMany({ data: constantesFaker });
+
+  // --- Commentaires patients ---
+  console.log("💬 Seed commentaires patients...");
+  await prisma.commentaire.createMany({
+    data: [
+      { patientId: moreau.id, auteurId: sophieUser.id, createdAt: daysAgo(10, 10), texte: "Patient autonome sur l'entretien du circuit PPC. Épouse informée des consignes de nettoyage hebdomadaire." },
+      { patientId: moreau.id, auteurId: sophieUser.id, createdAt: daysAgo(3, 10), texte: "Masque nasal AirFit N20 taille M mieux toléré que le facial. Fuites nocturnes en nette baisse d'après le relevé machine." },
+      { patientId: moreau.id, auteurId: drLefevre.id, createdAt: daysAgo(1, 18), texte: "Ordonnance PPC en attente de signature — vérifier l'IAH résiduel au prochain relevé avant renouvellement." },
+      { patientId: bernard.id, auteurId: sophieUser.id, createdAt: daysAgo(7, 12), texte: "Encombrement bronchique en amélioration. Poursuite de la kiné respiratoire 2×/semaine." },
+      { patientId: bernard.id, auteurId: drPetit.id, createdAt: daysAgo(5, 9), texte: "Prévoir gaz du sang de contrôle à la prochaine consultation. Ne pas modifier le débit d'O₂ sans avis." },
+      { patientId: kerval.id, auteurId: sophieUser.id, createdAt: daysAgo(3, 9), texte: "Apyrétique depuis 48 h sous Tavanic. Point de ponction propre, pansement refait ce matin." },
+      { patientId: kerval.id, auteurId: drLefevre.id, createdAt: daysAgo(2, 17), texte: "Fin d'antibiothérapie prévue à J14. Bilan biologique de contrôle prescrit à J10." },
+      { patientId: martin.id, auteurId: sophieUser.id, createdAt: daysAgo(7, 16), texte: "Enfant coopérante, maman présente pendant les soins. RAS." },
+    ],
+  });
+
+  // --- Ordonnance PERFADOM signée (démo formulaire S3327) ---
+  // Cohérente avec le scénario KERVAL : antibiothérapie IV à domicile.
+  console.log("💉 Seed ordonnance PERFADOM (KERVAL)...");
+  const perfadomMeta = {
+    initiation: true,
+    destinataires: ["patient", "pharmacien_ville", "prestataire", "ide_liberal"],
+    patient: { poidsKg: 78, enALD: false },
+    produits: [
+      {
+        denomination:
+          "Lévofloxacine (Tavanic) 500 mg — 1 perfusion IV de 60 min par jour, dans 100 ml de NaCl 0,9 %",
+        voieAbord: "v_peripherique",
+        modeAdmin: "gravite",
+        dureeAdminHeures: 1,
+        dureeAdminMinutes: 0,
+        nbPerfusionsTotal: 14,
+        frequenceParJour: 1,
+        dateDebutCure: daysAgo(10).toISOString().slice(0, 10),
+        dureeCureJours: 14,
+        entretienIntercure: "aucun",
+        perfuserSeul: true,
+      },
+    ],
+    curePerfNpad: { beneficie26Semaines: false, cureEnCours: false },
+    prescripteur: {
+      civilite: "Dr.",
+      nom: drLefevre.nom,
+      prenom: drLefevre.prenom,
+      rpps: drLefevre.rppsFictif,
+      telephone: drLefevre.telephone,
+    },
+    etablissement: {
+      raisonSociale: "Hôpital Démo Picardie",
+      adresse: "10 avenue de l'Exemple",
+      ville: "Amiens",
+      codePostal: "80054",
+      finess: "800999001",
+      numAm: "8009990010",
+    },
+  };
+  await prisma.ordonnance.create({
+    data: {
+      id: "ord-perfadom-kerval",
+      patientId: kerval.id,
+      demandeurId: drLefevre.id,
+      signerId: drLefevre.id,
+      status: "signed",
+      type: "perfadom",
+      motif: "Antibiothérapie IV à domicile — infection urinaire fébrile",
+      metadataJson: JSON.stringify(perfadomMeta),
+      createdAt: daysAgo(10, 17),
+      signedAt: daysAgo(10, 18),
+    },
+  });
+
+  // --- RDV de suivi (calendrier du dossier patient) ---
+  console.log("📅 Seed RDV de suivi...");
+  const inDays = (n: number, h = 10): Date => daysAgo(-n, h);
+  await prisma.suiviRdv.createMany({
+    data: [
+      // MOREAU — un RDV en retard (déclenche l'alerte) + un à venir
+      { patientId: moreau.id, assigneId: sophieUser.id, motif: "Contrôle observance PPC (relevé machine)", dueAt: daysAgo(3, 10) },
+      { patientId: moreau.id, assigneId: drLefevre.id, motif: "Consultation de suivi — renouvellement PPC", dueAt: inDays(12) },
+      // BERNARD — un RDV cette semaine + un plus lointain
+      { patientId: bernard.id, assigneId: sophieUser.id, motif: "Contrôle oxygénothérapie (débit + saturation)", dueAt: inDays(2, 11) },
+      { patientId: bernard.id, assigneId: drPetit.id, motif: "Gaz du sang de contrôle", dueAt: inDays(21) },
+      // KERVAL — fin de protocole antibiothérapie
+      { patientId: kerval.id, assigneId: drLefevre.id, motif: "Bilan biologique J10 (fin d'antibiothérapie)", dueAt: inDays(3, 9) },
+      { patientId: kerval.id, assigneId: sophieUser.id, motif: "Retrait du cathéter + pansement final", dueAt: inDays(8) },
+      // MARTIN
+      { patientId: martin.id, assigneId: sophieUser.id, motif: "Visite de suivi pédiatrique", dueAt: inDays(5, 16) },
+      // Un RDV déjà effectué (historique)
+      { patientId: moreau.id, assigneId: sophieUser.id, motif: "Installation PPC + éducation du patient", dueAt: daysAgo(28, 14), status: "done", doneAt: daysAgo(28, 15) },
+    ],
+  });
+  const suiviMotifs = [
+    "Renouvellement d'ordonnance",
+    "Contrôle du matériel à domicile",
+    "Visite de suivi infirmier",
+    "Consultation de suivi",
+    "Bilan biologique de contrôle",
+    "Réévaluation du traitement",
+  ];
+  await prisma.suiviRdv.createMany({
+    data: patientsCreated
+      .filter(() => faker.datatype.boolean({ probability: 0.4 }))
+      .map((p) => ({
+        patientId: p.id,
+        assigneId: faker.helpers.arrayElement([...ides, ...medecins]).id,
+        motif: faker.helpers.arrayElement(suiviMotifs),
+        dueAt: faker.date.between({ from: daysAgo(6), to: inDays(45) }),
+      })),
+  });
+
   // --- Audit log seed (quelques entrées d'exemple) ---
   console.log("📝 Seed audit log...");
   await prisma.auditLog.createMany({
@@ -505,6 +721,9 @@ async function main() {
     ordonnances: await prisma.ordonnance.count(),
     ordonnanceItems: await prisma.ordonnanceItem.count(),
     visites: await prisma.visit.count(),
+    constantes: await prisma.constante.count(),
+    commentaires: await prisma.commentaire.count(),
+    suiviRdvs: await prisma.suiviRdv.count(),
     auditLogs: await prisma.auditLog.count(),
   };
   console.log("\n✅ Seed terminé :");

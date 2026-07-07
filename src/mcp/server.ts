@@ -4,6 +4,8 @@ import { z } from "zod";
 import { prisma } from "../lib/db.js";
 import { requireUserWithRole, RbacError } from "../lib/rbac.js";
 import { logAudit } from "../lib/audit.js";
+import { mergePatients } from "../lib/merge-patients.js";
+import { suggestPerfusionPlan } from "../lib/materiel-kits.js";
 import {
   computeNbPerfusionsTotal,
   parsePerfadomMetadata,
@@ -130,10 +132,15 @@ server.registerTool(
   },
   async ({ query, limit }) => {
     const take = limit ?? 20;
+    // Recherche multi-termes : « MOREAU Lucien » doit matcher nom=MOREAU +
+    // prenom=Lucien (chaque terme doit se trouver dans le nom OU le prénom).
+    const terms = (query ?? "").split(/\s+/).filter(Boolean);
     const where = {
       archivedAt: null,
-      ...(query && {
-        OR: [{ nom: { contains: query } }, { prenom: { contains: query } }],
+      ...(terms.length > 0 && {
+        AND: terms.map((t) => ({
+          OR: [{ nom: { contains: t } }, { prenom: { contains: t } }],
+        })),
       }),
     };
     const patients = await prisma.patient.findMany({
@@ -160,13 +167,60 @@ server.registerTool(
   {
     title: "Détail d'un patient",
     description:
-      "Récupère le détail complet d'un patient avec ses 10 dernières ordonnances.",
+      "Récupère le dossier complet d'un patient : identité, médecin traitant, 10 dernières ordonnances, 10 dernières constantes vitales, 5 derniers commentaires et RDV de suivi planifiés.",
     inputSchema: { id: z.string().describe("ID du patient (cuid)") },
   },
   async ({ id }) => {
     const patient = await prisma.patient.findUnique({
       where: { id },
       include: {
+        medecinTraitant: {
+          select: {
+            id: true,
+            civilite: true,
+            nom: true,
+            prenom: true,
+            specialite: true,
+            telephone: true,
+          },
+        },
+        constantes: {
+          orderBy: { mesureLe: "desc" },
+          take: 10,
+          select: {
+            mesureLe: true,
+            poidsKg: true,
+            tailleCm: true,
+            temperatureC: true,
+            tensionSystolique: true,
+            tensionDiastolique: true,
+            frequenceCardiaque: true,
+            spo2: true,
+            note: true,
+            mesurePar: { select: { civilite: true, nom: true, prenom: true } },
+          },
+        },
+        commentaires: {
+          orderBy: { createdAt: "desc" },
+          take: 5,
+          select: {
+            createdAt: true,
+            texte: true,
+            auteur: {
+              select: { civilite: true, nom: true, prenom: true, role: true },
+            },
+          },
+        },
+        suiviRdvs: {
+          where: { status: "planned" },
+          orderBy: { dueAt: "asc" },
+          select: {
+            id: true,
+            motif: true,
+            dueAt: true,
+            assigne: { select: { civilite: true, nom: true, prenom: true } },
+          },
+        },
         ordonnances: {
           orderBy: { createdAt: "desc" },
           take: 10,
@@ -2193,10 +2247,643 @@ server.registerTool(
   },
 );
 
+// ----- add_constante -----
+server.registerTool(
+  "add_constante",
+  {
+    title: "Saisir des constantes vitales pour un patient",
+    description:
+      "Enregistre une mesure de constantes (poids, taille, température, tension, fréquence cardiaque, SpO2) dans le dossier patient. Tous les champs de mesure sont optionnels mais il en faut au moins un. Utilisé par l'IDE en tournée ou le médecin en consultation.",
+    inputSchema: {
+      caller_id: z.string().describe("ID de l'utilisateur qui mesure"),
+      patient_id: z.string(),
+      poids_kg: z.number().optional(),
+      taille_cm: z.number().optional(),
+      temperature_c: z.number().optional(),
+      tension_systolique: z.number().int().optional().describe("mmHg"),
+      tension_diastolique: z.number().int().optional().describe("mmHg"),
+      frequence_cardiaque: z.number().int().optional().describe("bpm"),
+      spo2: z.number().int().optional().describe("Saturation en O2, %"),
+      note: z.string().optional(),
+    },
+  },
+  async (args) => {
+    const { caller_id, patient_id, ...mesures } = args;
+    try {
+      const caller = await requireUserWithRole(caller_id, ["medecin", "ide"]);
+      const patient = await prisma.patient.findUnique({
+        where: { id: patient_id },
+      });
+      if (!patient) return errTxt(`Patient ${patient_id} introuvable`);
+      const hasValue = [
+        mesures.poids_kg,
+        mesures.taille_cm,
+        mesures.temperature_c,
+        mesures.tension_systolique,
+        mesures.tension_diastolique,
+        mesures.frequence_cardiaque,
+        mesures.spo2,
+      ].some((v) => v != null);
+      if (!hasValue) {
+        return errTxt("Aucune valeur fournie : indique au moins une mesure.");
+      }
+      const constante = await prisma.constante.create({
+        data: {
+          patientId: patient_id,
+          mesureParId: caller.id,
+          poidsKg: mesures.poids_kg,
+          tailleCm: mesures.taille_cm,
+          temperatureC: mesures.temperature_c,
+          tensionSystolique: mesures.tension_systolique,
+          tensionDiastolique: mesures.tension_diastolique,
+          frequenceCardiaque: mesures.frequence_cardiaque,
+          spo2: mesures.spo2,
+          note: mesures.note,
+        },
+      });
+      await logAudit({
+        userId: caller.id,
+        role: caller.role,
+        tool: "add_constante",
+        args,
+        result: { id: constante.id },
+      });
+      return txt({
+        ok: true,
+        constante,
+        patient: { nom: patient.nom, prenom: patient.prenom },
+      });
+    } catch (e) {
+      if (e instanceof RbacError) {
+        await logAudit({
+          userId: caller_id,
+          tool: "add_constante",
+          args,
+          status: "denied",
+          errorMsg: e.message,
+        });
+        return errTxt(e.message);
+      }
+      throw e;
+    }
+  },
+);
+
+// ----- add_commentaire_patient -----
+server.registerTool(
+  "add_commentaire_patient",
+  {
+    title: "Ajouter un commentaire au dossier patient",
+    description:
+      "Ajoute une observation / transmission libre dans le dossier d'un patient (visible dans l'onglet Commentaires de sa fiche).",
+    inputSchema: {
+      caller_id: z.string().describe("ID de l'auteur du commentaire"),
+      patient_id: z.string(),
+      texte: z.string().min(1),
+    },
+  },
+  async (args) => {
+    const { caller_id, patient_id, texte } = args;
+    try {
+      const caller = await requireUserWithRole(caller_id, [
+        "medecin",
+        "ide",
+        "psad_admin",
+        "secretaire",
+      ]);
+      const patient = await prisma.patient.findUnique({
+        where: { id: patient_id },
+      });
+      if (!patient) return errTxt(`Patient ${patient_id} introuvable`);
+      const commentaire = await prisma.commentaire.create({
+        data: { patientId: patient_id, auteurId: caller.id, texte },
+      });
+      await logAudit({
+        userId: caller.id,
+        role: caller.role,
+        tool: "add_commentaire_patient",
+        args,
+        result: { id: commentaire.id },
+      });
+      return txt({
+        ok: true,
+        commentaire,
+        patient: { nom: patient.nom, prenom: patient.prenom },
+      });
+    } catch (e) {
+      if (e instanceof RbacError) {
+        await logAudit({
+          userId: caller_id,
+          tool: "add_commentaire_patient",
+          args,
+          status: "denied",
+          errorMsg: e.message,
+        });
+        return errTxt(e.message);
+      }
+      throw e;
+    }
+  },
+);
+
+// ----- add_suivi_rdv -----
+server.registerTool(
+  "add_suivi_rdv",
+  {
+    title: "Planifier un RDV de suivi pour un patient",
+    description:
+      "Planifie un RDV de suivi dans le calendrier du dossier patient. Fournir soit une date ISO (due_date), soit un délai en jours (due_in_days). Le RDV est assigné à l'appelant par défaut.",
+    inputSchema: {
+      caller_id: z.string(),
+      patient_id: z.string(),
+      motif: z.string().min(1),
+      due_date: z.string().optional().describe("Date ISO YYYY-MM-DD"),
+      due_in_days: z
+        .number()
+        .int()
+        .optional()
+        .describe("Échéance en jours à partir d'aujourd'hui"),
+      assigne_id: z
+        .string()
+        .optional()
+        .describe("Soignant assigné (défaut : l'appelant)"),
+    },
+  },
+  async (args) => {
+    const { caller_id, patient_id, motif, due_date, due_in_days, assigne_id } =
+      args;
+    try {
+      const caller = await requireUserWithRole(caller_id, [
+        "medecin",
+        "ide",
+        "psad_admin",
+        "secretaire",
+      ]);
+      const patient = await prisma.patient.findUnique({
+        where: { id: patient_id },
+      });
+      if (!patient) return errTxt(`Patient ${patient_id} introuvable`);
+      let dueAt: Date;
+      if (due_date) {
+        dueAt = new Date(`${due_date}T10:00:00`);
+      } else if (due_in_days != null) {
+        dueAt = new Date();
+        dueAt.setDate(dueAt.getDate() + due_in_days);
+        dueAt.setHours(10, 0, 0, 0);
+      } else {
+        return errTxt("Indique due_date (ISO) ou due_in_days.");
+      }
+      if (Number.isNaN(dueAt.getTime())) {
+        return errTxt(`Date invalide : ${due_date}`);
+      }
+      const rdv = await prisma.suiviRdv.create({
+        data: {
+          patientId: patient_id,
+          motif,
+          dueAt,
+          assigneId: assigne_id ?? caller.id,
+        },
+      });
+      await logAudit({
+        userId: caller.id,
+        role: caller.role,
+        tool: "add_suivi_rdv",
+        args,
+        result: { id: rdv.id, dueAt: rdv.dueAt },
+      });
+      return txt({
+        ok: true,
+        rdv,
+        patient: { nom: patient.nom, prenom: patient.prenom },
+      });
+    } catch (e) {
+      if (e instanceof RbacError) {
+        await logAudit({
+          userId: caller_id,
+          tool: "add_suivi_rdv",
+          args,
+          status: "denied",
+          errorMsg: e.message,
+        });
+        return errTxt(e.message);
+      }
+      throw e;
+    }
+  },
+);
+
+// ----- list_suivi_semaine -----
+server.registerTool(
+  "list_suivi_semaine",
+  {
+    title: "Lister les RDV de suivi de la semaine",
+    description:
+      "Retourne les RDV de suivi planifiés en retard et ceux des 7 prochains jours, tous patients confondus (ou filtrés sur un soignant assigné). Utile pour « qu'est-ce qui m'attend cette semaine ? ».",
+    inputSchema: {
+      assigne_id: z
+        .string()
+        .optional()
+        .describe("Limiter aux RDV assignés à ce soignant"),
+    },
+  },
+  async ({ assigne_id }) => {
+    const now = new Date();
+    const in7 = new Date(now.getTime() + 7 * 24 * 3600 * 1000);
+    const rdvs = await prisma.suiviRdv.findMany({
+      where: {
+        status: "planned",
+        dueAt: { lte: in7 },
+        ...(assigne_id ? { assigneId: assigne_id } : {}),
+      },
+      orderBy: { dueAt: "asc" },
+      include: {
+        patient: { select: { id: true, civilite: true, nom: true, prenom: true, ville: true } },
+        assigne: { select: { civilite: true, nom: true, prenom: true } },
+      },
+    });
+    const enRetard = rdvs.filter((r) => r.dueAt < now);
+    const cetteSemaine = rdvs.filter((r) => r.dueAt >= now);
+    return txt({
+      enRetard: enRetard.length,
+      cetteSemaine: cetteSemaine.length,
+      rdvs: rdvs.map((r) => ({
+        id: r.id,
+        motif: r.motif,
+        dueAt: r.dueAt,
+        enRetard: r.dueAt < now,
+        patient: r.patient,
+        assigne: r.assigne,
+      })),
+    });
+  },
+);
+
+// ----- mark_suivi_done -----
+server.registerTool(
+  "mark_suivi_done",
+  {
+    title: "Marquer un RDV de suivi comme effectué",
+    description:
+      "Coche un RDV de suivi du calendrier patient comme fait. Retrouve l'id du RDV via get_patient (suiviRdvs) ou list_suivi_semaine.",
+    inputSchema: {
+      caller_id: z.string(),
+      rdv_id: z.string().describe("ID du RDV de suivi"),
+      note: z.string().optional(),
+    },
+  },
+  async (args) => {
+    const { caller_id, rdv_id, note } = args;
+    try {
+      const caller = await requireUserWithRole(caller_id, [
+        "medecin",
+        "ide",
+        "psad_admin",
+        "secretaire",
+      ]);
+      const existing = await prisma.suiviRdv.findUnique({
+        where: { id: rdv_id },
+        include: { patient: { select: { nom: true, prenom: true } } },
+      });
+      if (!existing) return errTxt(`RDV de suivi ${rdv_id} introuvable`);
+      if (existing.status === "done") {
+        return errTxt("Ce RDV de suivi est déjà marqué comme effectué.");
+      }
+      const rdv = await prisma.suiviRdv.update({
+        where: { id: rdv_id },
+        data: {
+          status: "done",
+          doneAt: new Date(),
+          ...(note ? { note } : {}),
+        },
+      });
+      const remaining = await prisma.suiviRdv.count({
+        where: { patientId: rdv.patientId, status: "planned" },
+      });
+      await logAudit({
+        userId: caller.id,
+        role: caller.role,
+        tool: "mark_suivi_done",
+        args,
+        result: { id: rdv.id },
+      });
+      return txt({
+        ok: true,
+        rdv,
+        patient: existing.patient,
+        suivisRestants: remaining,
+      });
+    } catch (e) {
+      if (e instanceof RbacError) {
+        await logAudit({
+          userId: caller_id,
+          tool: "mark_suivi_done",
+          args,
+          status: "denied",
+          errorMsg: e.message,
+        });
+        return errTxt(e.message);
+      }
+      throw e;
+    }
+  },
+);
+
+// ----- update_patient -----
+server.registerTool(
+  "update_patient",
+  {
+    title: "Mettre à jour un dossier patient",
+    description:
+      "Met à jour les informations administratives d'un patient : coordonnées (téléphones, e-mail, adresse), poids/taille de référence, groupe sanguin, médecin traitant (medecin_traitant_id). Seuls les champs fournis sont modifiés.",
+    inputSchema: {
+      caller_id: z.string(),
+      patient_id: z.string(),
+      telephoneMobile: z.string().optional(),
+      telephoneFixe: z.string().optional(),
+      email: z.string().optional(),
+      adresse: z.string().optional(),
+      ville: z.string().optional(),
+      codePostal: z.string().optional(),
+      groupeSanguin: z.string().optional(),
+      poidsKg: z.number().optional(),
+      tailleCm: z.number().int().optional(),
+      medecin_traitant_id: z
+        .string()
+        .optional()
+        .describe("ID du médecin traitant (User de rôle medecin)"),
+    },
+  },
+  async (args) => {
+    const { caller_id, patient_id, medecin_traitant_id, ...fields } = args;
+    try {
+      const caller = await requireUserWithRole(caller_id, [
+        "medecin",
+        "ide",
+        "psad_admin",
+        "secretaire",
+      ]);
+      const patient = await prisma.patient.findUnique({
+        where: { id: patient_id },
+      });
+      if (!patient) return errTxt(`Patient ${patient_id} introuvable`);
+      if (medecin_traitant_id) {
+        const med = await prisma.user.findUnique({
+          where: { id: medecin_traitant_id },
+        });
+        if (!med || med.role !== "medecin") {
+          return errTxt(
+            `${medecin_traitant_id} n'est pas un médecin — le médecin traitant doit avoir le rôle 'medecin'.`,
+          );
+        }
+      }
+      const data = Object.fromEntries(
+        Object.entries({
+          ...fields,
+          medecinTraitantId: medecin_traitant_id,
+        }).filter(([, v]) => v !== undefined),
+      );
+      if (Object.keys(data).length === 0) {
+        return errTxt("Aucun champ à mettre à jour.");
+      }
+      const updated = await prisma.patient.update({
+        where: { id: patient_id },
+        data,
+        include: {
+          medecinTraitant: {
+            select: { civilite: true, nom: true, prenom: true },
+          },
+        },
+      });
+      await logAudit({
+        userId: caller.id,
+        role: caller.role,
+        tool: "update_patient",
+        args,
+        result: { id: updated.id, champs: Object.keys(data) },
+      });
+      return txt({ ok: true, champsModifies: Object.keys(data), patient: updated });
+    } catch (e) {
+      if (e instanceof RbacError) {
+        await logAudit({
+          userId: caller_id,
+          tool: "update_patient",
+          args,
+          status: "denied",
+          errorMsg: e.message,
+        });
+        return errTxt(e.message);
+      }
+      throw e;
+    }
+  },
+);
+
+// ----- get_medecin -----
+server.registerTool(
+  "get_medecin",
+  {
+    title: "Fiche d'un médecin",
+    description:
+      "Récupère la fiche complète d'un médecin : coordonnées (téléphone, e-mail, adresse), établissement, secrétariat rattaché, patients dont il est le médecin traitant et ordonnances en attente de sa signature. Retrouve son id via list_users(role='medecin').",
+    inputSchema: { id: z.string().describe("ID du médecin (User)") },
+  },
+  async ({ id }) => {
+    const medecin = await prisma.user.findUnique({
+      where: { id },
+      include: {
+        etablissement: true,
+        secretaires: {
+          select: {
+            id: true,
+            civilite: true,
+            nom: true,
+            prenom: true,
+            telephone: true,
+            email: true,
+          },
+        },
+        patientsTraites: {
+          where: { archivedAt: null },
+          orderBy: [{ nom: "asc" }, { prenom: "asc" }],
+          select: {
+            id: true,
+            civilite: true,
+            nom: true,
+            prenom: true,
+            dateNaissance: true,
+            ville: true,
+          },
+        },
+        ordonnancesSignees: {
+          where: { status: "pending_signature" },
+          orderBy: { createdAt: "asc" },
+          select: {
+            id: true,
+            motif: true,
+            createdAt: true,
+            patient: {
+              select: { id: true, civilite: true, nom: true, prenom: true },
+            },
+            demandeur: {
+              select: { civilite: true, nom: true, prenom: true, role: true },
+            },
+          },
+        },
+      },
+    });
+    if (!medecin || medecin.role !== "medecin") {
+      return errTxt(`Médecin ${id} introuvable`);
+    }
+    const { signaturePubKeyFake: _sig, ...rest } = medecin;
+    return txt({
+      ...rest,
+      nbPatientsTraites: medecin.patientsTraites.length,
+      enAttenteDeSignature: medecin.ordonnancesSignees.length,
+    });
+  },
+);
+
+// ----- suggest_materiel_perfusion -----
+server.registerTool(
+  "suggest_materiel_perfusion",
+  {
+    title: "Suggérer forfaits et matériel pour une perfusion à domicile",
+    description:
+      "À partir du mode d'administration, de la voie d'abord et de la fréquence, retourne les forfaits PERFADOM applicables (codes LPP officiels, arrêté du 12/04/2016 modifié), le kit de matériel type à prévoir, les règles de facturation et le matériel correspondant disponible au catalogue (avec IDs et stock) pour l'ajouter directement à l'ordonnance. À appeler AVANT de créer une ordonnance de perfusion pour proposer le matériel au prescripteur.",
+    inputSchema: {
+      mode: z.enum(["gravite", "diffuseur", "systeme_actif"]),
+      voie_abord: z.enum([
+        "vc_chambre_implantable",
+        "vc_catheter_central",
+        "vc_picc",
+        "peri_nerveuse",
+        "v_peripherique",
+        "sous_cutanee",
+      ]),
+      perfusions_par_jour: z.number().int().optional(),
+      perfusions_par_semaine: z.number().int().optional(),
+      initiation: z
+        .boolean()
+        .optional()
+        .describe("true = première installation (défaut), false = seconde"),
+      remplissage_etablissement: z.boolean().optional(),
+      immunoglobuline: z.boolean().optional(),
+      entretien_intercure: z.boolean().optional(),
+    },
+  },
+  async (args) => {
+    const plan = suggestPerfusionPlan({
+      mode: args.mode,
+      voie: args.voie_abord,
+      perfusionsParJour: args.perfusions_par_jour,
+      perfusionsParSemaine: args.perfusions_par_semaine,
+      initiation: args.initiation,
+      remplissageEtablissement: args.remplissage_etablissement,
+      immunoglobuline: args.immunoglobuline,
+      entretienIntercure: args.entretien_intercure,
+    });
+
+    // Matériel réellement disponible au catalogue (pour créer les items
+    // d'ordonnance avec les bons IDs).
+    const keywords: string[] = [];
+    if (args.mode === "diffuseur") keywords.push("Diffuseur");
+    if (args.mode === "systeme_actif") keywords.push("Pompe");
+    if (args.voie_abord === "vc_picc") keywords.push("PICC");
+    if (args.voie_abord === "vc_chambre_implantable")
+      keywords.push("implantable");
+    if (args.voie_abord === "vc_catheter_central") keywords.push("central");
+    const machinesCatalogue = keywords.length
+      ? await prisma.machine.findMany({
+          where: {
+            type: "perfusion",
+            OR: keywords.map((k) => ({ modele: { contains: k } })),
+          },
+          select: {
+            id: true,
+            modele: true,
+            marque: true,
+            stock: true,
+            codeLPPRfictif: true,
+          },
+        })
+      : [];
+
+    return txt({
+      ...plan,
+      materielCatalogue: machinesCatalogue,
+      conseil:
+        "Propose au prescripteur d'ajouter le matériel du catalogue en items de l'ordonnance (machineId) et mentionne les forfaits dans le commentaire/notes. Les consommables listés sont couverts par le forfait de consommables : ils n'ont pas besoin d'être prescrits ligne à ligne.",
+    });
+  },
+);
+
+// ----- merge_patients -----
+server.registerTool(
+  "merge_patients",
+  {
+    title: "Fusionner deux dossiers patients (doublon)",
+    description:
+      "Fusionne un dossier patient en double (source) dans le dossier de référence (cible) : ordonnances, visites, constantes, commentaires et RDV de suivi sont réattribués à la cible, ses champs vides sont complétés, puis le doublon est archivé. Opération irréversible : demander confirmation à l'utilisateur avant d'appeler ce tool.",
+    inputSchema: {
+      caller_id: z.string(),
+      source_patient_id: z
+        .string()
+        .describe("Le dossier en double, qui sera archivé"),
+      target_patient_id: z
+        .string()
+        .describe("Le dossier de référence, qui est conservé"),
+    },
+  },
+  async (args) => {
+    const { caller_id, source_patient_id, target_patient_id } = args;
+    try {
+      const caller = await requireUserWithRole(caller_id, [
+        "medecin",
+        "ide",
+        "psad_admin",
+      ]);
+      const result = await mergePatients(
+        source_patient_id,
+        target_patient_id,
+      );
+      await logAudit({
+        userId: caller.id,
+        role: caller.role,
+        tool: "merge_patients",
+        args,
+        result,
+      });
+      return txt({ ok: true, ...result });
+    } catch (e) {
+      if (e instanceof RbacError) {
+        await logAudit({
+          userId: caller_id,
+          tool: "merge_patients",
+          args,
+          status: "denied",
+          errorMsg: e.message,
+        });
+        return errTxt(e.message);
+      }
+      if (e instanceof Error) {
+        await logAudit({
+          userId: caller_id,
+          tool: "merge_patients",
+          args,
+          status: "error",
+          errorMsg: e.message,
+        });
+        return errTxt(e.message);
+      }
+      throw e;
+    }
+  },
+);
+
 // =====================================================================
 // Connect (stdio)
 // =====================================================================
 
 const transport = new StdioServerTransport();
 await server.connect(transport);
-console.error("[medic-demo MCP] server ready (stdio) — 16 tools registered");
+console.error("[medic-demo MCP] server ready (stdio)");

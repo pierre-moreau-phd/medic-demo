@@ -21,6 +21,7 @@ export async function GET() {
         signedAt: true,
         patient: {
           select: {
+            id: true,
             civilite: true,
             nom: true,
             prenom: true,
@@ -29,14 +30,45 @@ export async function GET() {
         },
         demandeur: {
           select: {
+            id: true,
             civilite: true,
             nom: true,
             prenom: true,
             role: true,
+            specialite: true,
+            rppsFictif: true,
+            telephone: true,
+            etablissement: {
+              select: {
+                raisonSociale: true,
+                adresse: true,
+                ville: true,
+                codePostal: true,
+                finess: true,
+              },
+            },
           },
         },
         signer: {
-          select: { civilite: true, nom: true, prenom: true },
+          select: {
+            id: true,
+            civilite: true,
+            nom: true,
+            prenom: true,
+            role: true,
+            specialite: true,
+            rppsFictif: true,
+            telephone: true,
+            etablissement: {
+              select: {
+                raisonSociale: true,
+                adresse: true,
+                ville: true,
+                codePostal: true,
+                finess: true,
+              },
+            },
+          },
         },
         items: {
           include: {
@@ -53,6 +85,7 @@ export async function GET() {
                 nomCommercial: true,
                 dci: true,
                 dosageDefault: true,
+                formeGalenique: true,
               },
             },
           },

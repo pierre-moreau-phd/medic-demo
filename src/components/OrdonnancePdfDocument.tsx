@@ -20,6 +20,10 @@ import {
   OAH_TYPE_LABEL,
   type OahMetadata,
 } from "@/lib/oah";
+import type {
+  OrdonnanceItemInfo,
+  PrescripteurInfo,
+} from "./OrdonnanceClassiqueView";
 
 // -- Styles -----------------------------------------------------------
 
@@ -385,6 +389,128 @@ export function PerfadomPdfDocument({
             </View>
           </View>
         )}
+
+        <SignatureBlock ord={ord} />
+      </Page>
+    </Document>
+  );
+}
+
+// -- Ordonnance classique (standard) PDF -----------------------------
+
+const MACHINE_TYPE_LABEL: Record<string, string> = {
+  CPAP: "PPC / CPAP",
+  oxygene: "Oxygénothérapie",
+  perfusion: "Perfusion",
+  dialyse: "Dialyse",
+  nutrition_enterale: "Nutrition entérale",
+};
+
+export function OrdonnanceClassiquePdfDocument({
+  ord,
+  prescripteur,
+  items,
+}: {
+  ord: OrdonnanceLite & { motif?: string | null; notes?: string | null };
+  prescripteur: PrescripteurInfo;
+  items: OrdonnanceItemInfo[];
+}) {
+  const etab = prescripteur?.etablissement;
+  return (
+    <Document>
+      <Page size="A4" style={styles.page}>
+        <HeaderBlock
+          title="Ordonnance"
+          subtitle={ord.motif ?? "Prescription"}
+          ordId={ord.id}
+        />
+
+        <View style={styles.row}>
+          <View style={styles.block}>
+            <Text style={styles.blockTitle}>Prescripteur</Text>
+            <View style={styles.blockBody}>
+              <Text style={styles.pairValue}>
+                {prescripteur
+                  ? `${prescripteur.civilite} ${prescripteur.prenom} ${prescripteur.nom}`
+                  : "À compléter"}
+              </Text>
+              {prescripteur?.specialite ? (
+                <Text style={{ color: "#64748b" }}>{prescripteur.specialite}</Text>
+              ) : null}
+              {etab ? (
+                <Text style={{ color: "#64748b", marginTop: 2 }}>
+                  {etab.raisonSociale}
+                  {etab.adresse ? ` — ${etab.adresse}` : ""}
+                </Text>
+              ) : null}
+              <Text style={{ color: "#64748b", marginTop: 2 }}>
+                {prescripteur?.rpps ? `RPPS ${prescripteur.rpps}` : ""}
+                {prescripteur?.rpps && prescripteur?.telephone ? " · " : ""}
+                {prescripteur?.telephone ? `Tél. ${prescripteur.telephone}` : ""}
+              </Text>
+            </View>
+          </View>
+          <View style={styles.block}>
+            <Text style={styles.blockTitle}>Patient</Text>
+            <View style={styles.blockBody}>
+              <View style={styles.pair}>
+                <Text style={styles.pairLabel}>Nom :</Text>
+                <Text style={styles.pairValue}>
+                  {ord.patient.civilite} {ord.patient.prenom} {ord.patient.nom}
+                </Text>
+              </View>
+              <View style={styles.pair}>
+                <Text style={styles.pairLabel}>Naissance :</Text>
+                <Text style={styles.pairValue}>
+                  {fmt(ord.patient.dateNaissance, { dateOnly: true })}
+                </Text>
+              </View>
+              <View style={styles.pair}>
+                <Text style={styles.pairLabel}>Date :</Text>
+                <Text style={styles.pairValue}>
+                  {fmt(ord.createdAt, { dateOnly: true })}
+                </Text>
+              </View>
+            </View>
+          </View>
+        </View>
+
+        <View style={[styles.block, { marginBottom: 6 }]}>
+          <Text style={styles.blockTitle}>Prescription</Text>
+          <View style={styles.blockBody}>
+            {items.length === 0 ? (
+              <Text style={styles.italic}>Aucun élément prescrit.</Text>
+            ) : (
+              items.map((it, i) => {
+                const isMachine = it.type === "machine" && it.machine;
+                const title = isMachine
+                  ? `${it.machine!.modele}${it.machine!.marque ? ` (${it.machine!.marque})` : ""}${it.machine!.type ? ` — ${MACHINE_TYPE_LABEL[it.machine!.type] ?? it.machine!.type}` : ""}`
+                  : it.medication
+                    ? `${it.medication.nomCommercial}${it.medication.dosageDefault ? ` ${it.medication.dosageDefault}` : ""}${it.medication.dci ? ` (${it.medication.dci})` : ""}${it.medication.formeGalenique ? ` — ${it.medication.formeGalenique}` : ""}`
+                    : "Élément";
+                const details = [
+                  it.posologie ?? null,
+                  it.quantite ? `Quantité : ${it.quantite}` : null,
+                  it.dureeJours ? `Durée : ${it.dureeJours} j` : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ");
+                return (
+                  <View key={i} style={{ marginBottom: 5 }}>
+                    <Text style={styles.pairValue}>
+                      {i + 1}. {title}
+                    </Text>
+                    {details ? (
+                      <Text style={{ color: "#64748b", marginLeft: 10 }}>
+                        {details}
+                      </Text>
+                    ) : null}
+                  </View>
+                );
+              })
+            )}
+          </View>
+        </View>
 
         <SignatureBlock ord={ord} />
       </Page>

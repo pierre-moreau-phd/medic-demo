@@ -12,6 +12,9 @@ RUN apk add --no-cache openssl libc6-compat ffmpeg
 WORKDIR /app
 
 COPY package.json package-lock.json ./
+# Playwright ne sert qu'aux tests UI locaux (ui-smoke.mjs) : ne pas télécharger
+# les navigateurs dans l'image de prod.
+ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 RUN npm ci
 
 COPY . .

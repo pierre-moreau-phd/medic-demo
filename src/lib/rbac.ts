@@ -1,6 +1,6 @@
 import { prisma } from "./db.js";
 
-export type Role = "medecin" | "ide" | "psad_admin";
+export type Role = "medecin" | "ide" | "psad_admin" | "secretaire";
 
 export class RbacError extends Error {
   constructor(message: string) {

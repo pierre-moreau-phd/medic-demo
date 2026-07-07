@@ -5,25 +5,62 @@ import { Activity, FileText, Loader2, Package, RotateCw } from "lucide-react";
 import { parsePerfadomMetadata } from "@/lib/perfadom";
 import { parseOahMetadata } from "@/lib/oah";
 import { parseAlerts, type SafetyAlert } from "@/lib/medical-rules";
+import {
+  ORDONNANCE_STATUS_LABEL,
+  ORDONNANCE_STATUS_STYLES,
+} from "@/lib/patient-ui";
 import { cn } from "@/lib/utils";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
 import { PerfadomModal } from "./PerfadomModal";
 import { OahModal } from "./OahModal";
+import { OrdonnanceClassiqueModal } from "./OrdonnanceClassiqueModal";
+import type { PrescripteurInfo } from "./OrdonnanceClassiqueView";
 
 type Patient = {
+  id?: string;
   civilite: string;
   nom: string;
   prenom: string;
   dateNaissance: string;
 };
+type Etablissement = {
+  raisonSociale: string;
+  adresse: string | null;
+  ville: string | null;
+  codePostal: string | null;
+  finess: string | null;
+};
 type UserRef = {
+  id?: string;
   civilite: string;
   nom: string;
   prenom: string;
   role?: string;
+  specialite?: string | null;
+  rppsFictif?: string | null;
+  telephone?: string | null;
+  etablissement?: Etablissement | null;
 };
+
+// Nom cliquable → fiche médecin (les IDE/admins n'ont pas de fiche dédiée).
+function MedecinLink({ user }: { user: UserRef }) {
+  const name = `${user.civilite} ${user.nom}`;
+  if (user.id && user.role === "medecin") {
+    return (
+      <a
+        href={`/medecins/${user.id}`}
+        onClick={(e) => e.stopPropagation()}
+        className="hover:text-brand-800 hover:underline underline-offset-2"
+        title="Ouvrir la fiche médecin"
+      >
+        {name}
+      </a>
+    );
+  }
+  return <>{name}</>;
+}
 type OrdonnanceItem = {
   id: string;
   type: "machine" | "medication";
@@ -41,6 +78,7 @@ type OrdonnanceItem = {
     nomCommercial: string;
     dci: string;
     dosageDefault: string | null;
+    formeGalenique: string | null;
   } | null;
 };
 type Ordonnance = {
@@ -256,19 +294,8 @@ export function SidePanel({ refreshKey }: { refreshKey: number }) {
 
 // ----------------- Ordonnances -----------------
 
-const STATUS_STYLES: Record<string, string> = {
-  draft: "bg-slate-100 text-slate-700 border-slate-200",
-  pending_signature: "bg-amber-100 text-amber-800 border-amber-200",
-  signed: "bg-emerald-100 text-emerald-800 border-emerald-200",
-  rejected: "bg-red-100 text-red-800 border-red-200",
-};
-
-const STATUS_LABEL: Record<string, string> = {
-  draft: "Brouillon",
-  pending_signature: "En attente",
-  signed: "Signée",
-  rejected: "Rejetée",
-};
+const STATUS_STYLES = ORDONNANCE_STATUS_STYLES;
+const STATUS_LABEL = ORDONNANCE_STATUS_LABEL;
 
 function OrdonnancesView({
   ordonnances,
@@ -285,6 +312,10 @@ function OrdonnancesView({
     openOrd?.type === "perfadom" ? parsePerfadomMetadata(openOrd.metadataJson) : null;
   const oahMeta =
     openOrd?.type === "oah" ? parseOahMetadata(openOrd.metadataJson) : null;
+  const standardOrd =
+    openOrd && openOrd.type !== "perfadom" && openOrd.type !== "oah"
+      ? openOrd
+      : null;
 
   if (ordonnances.length === 0) {
     return (
@@ -312,6 +343,7 @@ function OrdonnancesView({
           onClose={() => setOpenId(null)}
           ordonnance={openOrd}
           metadata={perfadomMeta}
+          commentaire={openOrd.motif ?? openOrd.notes}
         />
       )}
       {openOrd && oahMeta && (
@@ -322,8 +354,81 @@ function OrdonnancesView({
           metadata={oahMeta}
         />
       )}
+      {standardOrd && (
+        <OrdonnanceClassiqueModal
+          open={true}
+          onClose={() => setOpenId(null)}
+          ordonnance={{
+            id: standardOrd.id,
+            status: standardOrd.status,
+            createdAt: standardOrd.createdAt,
+            signedAt: standardOrd.signedAt,
+            motif: standardOrd.motif,
+            notes: standardOrd.notes,
+            patient: standardOrd.patient,
+            signer: standardOrd.signer
+              ? {
+                  civilite: standardOrd.signer.civilite,
+                  nom: standardOrd.signer.nom,
+                  prenom: standardOrd.signer.prenom,
+                }
+              : null,
+          }}
+          prescripteur={resolvePrescripteur(standardOrd)}
+          items={standardOrd.items.map((it) => ({
+            type: it.type,
+            quantite: it.quantite,
+            dureeJours: it.dureeJours,
+            posologie: it.posologie,
+            notes: it.notes,
+            machine: it.machine
+              ? {
+                  modele: it.machine.modele,
+                  marque: it.machine.marque,
+                  type: it.machine.type,
+                }
+              : null,
+            medication: it.medication
+              ? {
+                  nomCommercial: it.medication.nomCommercial,
+                  dci: it.medication.dci,
+                  dosageDefault: it.medication.dosageDefault,
+                  formeGalenique: it.medication.formeGalenique,
+                }
+              : null,
+          }))}
+        />
+      )}
     </>
   );
+}
+
+// Prescripteur d'une ordonnance = médecin signataire, sinon demandeur médecin.
+function resolvePrescripteur(o: Ordonnance): PrescripteurInfo {
+  const u =
+    o.signer?.role === "medecin"
+      ? o.signer
+      : o.demandeur.role === "medecin"
+        ? o.demandeur
+        : null;
+  if (!u) return null;
+  return {
+    civilite: u.civilite,
+    nom: u.nom,
+    prenom: u.prenom,
+    specialite: u.specialite,
+    rpps: u.rppsFictif,
+    telephone: u.telephone,
+    etablissement: u.etablissement
+      ? {
+          raisonSociale: u.etablissement.raisonSociale,
+          adresse: u.etablissement.adresse,
+          ville: u.etablissement.ville,
+          codePostal: u.etablissement.codePostal,
+          finess: u.etablissement.finess,
+        }
+      : null,
+  };
 }
 
 function fmtDate(iso: string): string {
@@ -408,7 +513,20 @@ function OrdonnanceCard({
             <SafetyBadge warningsJson={ord.warningsJson} />
           </div>
           <div className="text-sm font-medium text-slate-800 mt-0.5">
-            {ord.patient.civilite} {ord.patient.prenom} {ord.patient.nom}
+            {ord.patient.id ? (
+              <a
+                href={`/patients/${ord.patient.id}`}
+                onClick={(e) => e.stopPropagation()}
+                className="hover:text-brand-800 hover:underline underline-offset-2"
+                title="Ouvrir la fiche patient"
+              >
+                {ord.patient.civilite} {ord.patient.prenom} {ord.patient.nom}
+              </a>
+            ) : (
+              <>
+                {ord.patient.civilite} {ord.patient.prenom} {ord.patient.nom}
+              </>
+            )}
             <span className="text-slate-400 font-normal ml-1.5 text-xs">
               · {calcAge(ord.patient.dateNaissance)} ans
             </span>
@@ -437,14 +555,12 @@ function OrdonnanceCard({
             )}
             <div>
               <span className="text-slate-400">Demandeur</span>{" "}
-              {ord.demandeur.civilite} {ord.demandeur.nom}{" "}
+              <MedecinLink user={ord.demandeur} />{" "}
               <span className="text-slate-400">({ord.demandeur.role})</span>
             </div>
             <div>
               <span className="text-slate-400">Signataire</span>{" "}
-              {ord.signer
-                ? `${ord.signer.civilite} ${ord.signer.nom}`
-                : "—"}
+              {ord.signer ? <MedecinLink user={ord.signer} /> : "—"}
             </div>
           </div>
 
@@ -517,6 +633,14 @@ function OrdonnanceCard({
             <PerfadomMiniSummary ord={ord} onOpen={onOpenForm} />
           )}
           {isOah && <OahMiniSummary ord={ord} onOpen={onOpenForm} />}
+          {!isTypedForm && (
+            <button
+              onClick={onOpenForm}
+              className="w-full rounded bg-slate-700 py-1.5 text-[11px] font-medium text-white transition hover:bg-slate-800"
+            >
+              📄 Voir l'ordonnance
+            </button>
+          )}
         </div>
       )}
     </div>

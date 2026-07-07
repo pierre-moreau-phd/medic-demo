@@ -1,12 +1,21 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Send, RotateCcw, Loader2 } from "lucide-react";
+import {
+  Check,
+  Loader2,
+  RotateCcw,
+  Send,
+  Sparkles,
+  Wrench,
+  X,
+} from "lucide-react";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
-import { Badge } from "./ui/badge";
 import { MicButton } from "./MicButton";
 import { PitchScriptDialog } from "./PitchScriptDialog";
+import { ChatMarkdown } from "./ChatMarkdown";
+import { useCurrentUser } from "./current-user";
 import { cn } from "@/lib/utils";
 
 type User = {
@@ -28,16 +37,40 @@ type Message = {
   content: string | ContentBlock[];
 };
 
-const ROLE_VARIANT: Record<string, "primary" | "success" | "warning" | "default"> = {
-  medecin: "primary",
-  ide: "success",
-  psad_admin: "warning",
-};
-
-const ROLE_LABEL: Record<string, string> = {
-  medecin: "Médecin",
-  ide: "IDE",
-  psad_admin: "PSAD admin",
+// Libellés lisibles des tools MCP dans le fil de discussion.
+const TOOL_LABELS: Record<string, string> = {
+  list_patients: "Recherche de patients",
+  get_patient: "Lecture du dossier patient",
+  create_patient: "Création d'un dossier patient",
+  list_users: "Annuaire des utilisateurs",
+  list_machines: "Catalogue matériel",
+  list_medications: "Recherche de médicaments",
+  get_stock: "État du stock",
+  update_stock: "Mise à jour du stock",
+  create_ordonnance_draft: "Brouillon d'ordonnance",
+  create_perfadom_ordonnance: "Ordonnance PERFADOM",
+  create_oah_ordonnance: "Ordonnance OAH",
+  duplicate_ordonnance: "Renouvellement d'ordonnance",
+  request_signature: "Demande de signature",
+  sign_ordonnance: "Signature de l'ordonnance",
+  reject_ordonnance: "Rejet de l'ordonnance",
+  list_pending_signatures: "Ordonnances à signer",
+  check_prescription_safety: "Contrôle de sécurité",
+  list_visites_tournee: "Tournée du jour",
+  get_itineraire_maps: "Itinéraire",
+  mark_visite_effectuee: "Visite effectuée",
+  send_email: "E-mail (simulé)",
+  relancer_signataire: "Relance du signataire",
+  add_constante: "Saisie de constantes",
+  add_commentaire_patient: "Commentaire patient",
+  add_suivi_rdv: "RDV de suivi planifié",
+  list_suivi_semaine: "Suivis de la semaine",
+  mark_suivi_done: "Suivi effectué",
+  update_patient: "Mise à jour du dossier",
+  get_medecin: "Fiche médecin",
+  merge_patients: "Fusion de dossiers",
+  suggest_materiel_perfusion: "Suggestion de matériel",
+  get_audit_log: "Journal d'audit",
 };
 
 const EXAMPLES: Record<string, string[]> = {
@@ -62,27 +95,58 @@ const EXAMPLES: Record<string, string[]> = {
 export function Chat({
   onChatComplete,
   rightSlot,
+  initialInput,
 }: {
   onChatComplete?: () => void;
   rightSlot?: ReactNode;
+  initialInput?: string;
 } = {}) {
-  const [users, setUsers] = useState<User[]>([]);
-  const [selectedUserId, setSelectedUserId] = useState<string>("");
+  // L'utilisateur « connecté » vient du menu compte de la barre de
+  // navigation (contexte global) — l'assistant agit avec ses droits.
+  const { users, currentUser, setCurrentUserId } = useCurrentUser();
+  const selectedUserId = currentUser?.id ?? "";
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const loadingRef = useRef(false);
+  const chatUserRef = useRef<string | null>(null);
+
+  // Conversation persistée par utilisateur (sessionStorage) : ouvrir une
+  // fiche depuis le chat puis revenir sur l'Assistant ne perd pas le fil.
+  useEffect(() => {
+    if (!selectedUserId || loadingRef.current) return;
+    let saved: Message[] = [];
+    try {
+      saved = JSON.parse(
+        window.sessionStorage.getItem(`medic-demo:chat:${selectedUserId}`) ??
+          "[]",
+      ) as Message[];
+    } catch {}
+    chatUserRef.current = selectedUserId;
+    setMessages(saved);
+    setError(null);
+  }, [selectedUserId]);
 
   useEffect(() => {
-    fetch("/api/users")
-      .then((r) => r.json())
-      .then((d: { users: User[] }) => {
-        setUsers(d.users);
-        if (d.users.length > 0) setSelectedUserId(d.users[0].id);
-      })
-      .catch((e) => setError(`Impossible de charger les utilisateurs : ${e}`));
-  }, []);
+    if (!selectedUserId || chatUserRef.current !== selectedUserId) return;
+    try {
+      window.sessionStorage.setItem(
+        `medic-demo:chat:${selectedUserId}`,
+        JSON.stringify(messages),
+      );
+    } catch {}
+  }, [messages, selectedUserId]);
+
+  // Prompt pré-rempli (bouton « Demander à l'assistant » des fiches).
+  useEffect(() => {
+    if (initialInput) {
+      setInput(initialInput);
+      inputRef.current?.focus();
+    }
+  }, [initialInput]);
 
   useEffect(() => {
     scrollRef.current?.scrollTo({
@@ -91,7 +155,7 @@ export function Chat({
     });
   }, [messages, loading]);
 
-  const selectedUser = users.find((u) => u.id === selectedUserId);
+  const selectedUser = currentUser;
 
   async function send(text?: string, opts?: { userIdOverride?: string; baseMessages?: Message[] }) {
     const value = (text ?? input).trim();
@@ -104,6 +168,7 @@ export function Chat({
     setMessages(next);
     setInput("");
     setLoading(true);
+    loadingRef.current = true;
 
     // Local mutable state during the stream — committed via setMessages(...)
     const working: Message[] = [...next];
@@ -233,19 +298,24 @@ export function Chat({
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setLoading(false);
+      loadingRef.current = false;
     }
   }
 
   function reset() {
     setMessages([]);
     setError(null);
+    try {
+      window.sessionStorage.removeItem(`medic-demo:chat:${selectedUserId}`);
+    } catch {}
   }
 
   async function runPitchStep(step: { userPrenom: string; prompt: string }) {
     const u = users.find((x) => x.prenom === step.userPrenom);
     if (!u || loading) return;
     if (u.id !== selectedUserId) {
-      setSelectedUserId(u.id);
+      loadingRef.current = true; // évite le reset automatique du changement d'utilisateur
+      setCurrentUserId(u.id);
       // Reset locally and pass a fresh base, otherwise we'd hit the previous user's history
       setMessages([]);
       setError(null);
@@ -257,40 +327,17 @@ export function Chat({
 
   return (
     <div className="flex flex-col gap-2.5 h-full min-h-0">
-      {/* Compact bar: user picker + reset + mobile sheet trigger */}
-      <div className="shrink-0 bg-white rounded-lg border border-slate-200 p-2 flex items-center gap-2 flex-wrap">
-        <span className="text-[11px] font-medium text-slate-500 uppercase tracking-wide ml-1">
-          Connecté
+      {/* Compact bar: démo guidée + reset + mobile sheet trigger */}
+      <div className="shrink-0 bg-white rounded-xl border border-slate-200 shadow-sm p-2 flex items-center gap-2 flex-wrap">
+        <PitchScriptDialog
+          users={users}
+          onRun={runPitchStep}
+          loading={loading}
+        />
+        <span className="hidden md:inline text-[11px] text-slate-400">
+          L'assistant agit avec les droits de l'utilisateur connecté (menu en
+          haut à droite).
         </span>
-        <select
-          value={selectedUserId}
-          onChange={(e) => {
-            setSelectedUserId(e.target.value);
-            reset();
-          }}
-          className={cn(
-            "h-8 px-2 text-sm border border-slate-200 rounded-md bg-white",
-            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400",
-            "appearance-none pr-7 bg-no-repeat bg-right",
-          )}
-          style={{
-            backgroundImage:
-              "url(\"data:image/svg+xml;charset=UTF-8,%3csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3e%3cpolyline points='6 9 12 15 18 9'/%3e%3c/svg%3e\")",
-            backgroundPosition: "right 0.5rem center",
-            backgroundSize: "12px 12px",
-          }}
-        >
-          {users.map((u) => (
-            <option key={u.id} value={u.id}>
-              {u.civilite} {u.prenom} {u.nom} — {ROLE_LABEL[u.role] ?? u.role}
-            </option>
-          ))}
-        </select>
-        {selectedUser && (
-          <Badge variant={ROLE_VARIANT[selectedUser.role] ?? "default"}>
-            {ROLE_LABEL[selectedUser.role] ?? selectedUser.role}
-          </Badge>
-        )}
         <div className="ml-auto flex items-center gap-2">
           {messages.length > 0 && (
             <Button
@@ -300,14 +347,9 @@ export function Chat({
               className="text-xs text-slate-500"
             >
               <RotateCcw className="h-3 w-3" />
-              Reset
+              Nouvelle conversation
             </Button>
           )}
-          <PitchScriptDialog
-            users={users}
-            onRun={runPitchStep}
-            loading={loading}
-          />
           {rightSlot}
         </div>
       </div>
@@ -315,7 +357,7 @@ export function Chat({
       {/* Messages — fills remaining space */}
       <div
         ref={scrollRef}
-        className="flex-1 min-h-0 bg-white rounded-lg border border-slate-200 overflow-y-auto p-4 space-y-3"
+        className="flex-1 min-h-0 bg-white rounded-xl border border-slate-200 shadow-sm overflow-y-auto p-4 space-y-3"
       >
         {messages.length === 0 && selectedUser && (
           <EmptyState user={selectedUser} onPick={(t) => send(t)} />
@@ -324,9 +366,9 @@ export function Chat({
           <MessageBlock key={i} message={m} />
         ))}
         {loading && (
-          <div className="flex items-center gap-2 text-slate-500 text-xs">
+          <div className="flex items-center gap-2 text-brand-800 text-xs">
             <Loader2 className="h-3 w-3 animate-spin" />
-            Claude réfléchit…
+            L'assistant travaille…
           </div>
         )}
       </div>
@@ -337,8 +379,9 @@ export function Chat({
         </div>
       )}
 
-      <div className="shrink-0 bg-white rounded-lg border border-slate-200 p-2 flex gap-2 items-center">
+      <div className="shrink-0 bg-white rounded-xl border border-slate-200 shadow-sm p-2 flex gap-2 items-center">
         <Input
+          ref={inputRef}
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => {
@@ -366,6 +409,7 @@ export function Chat({
           onClick={() => void send()}
           disabled={!input.trim() || !selectedUserId || loading}
           size="default"
+          className="bg-brand-700 hover:bg-brand-800 active:bg-brand-900"
         >
           <Send className="h-4 w-4" />
           Envoyer
@@ -384,47 +428,28 @@ function EmptyState({
 }) {
   const list = EXAMPLES[user.role] ?? [];
   return (
-    <div className="text-slate-500">
-      <p className="font-medium text-slate-700 mb-2">Bonjour {user.prenom} 👋</p>
-      <p className="text-xs mb-3">Quelques idées pour démarrer :</p>
-      <div className="space-y-1.5">
+    <div className="mx-auto max-w-lg pt-6 sm:pt-10">
+      <div className="text-center">
+        <p className="font-display text-lg font-semibold text-slate-900">
+          Bonjour {user.prenom} 👋
+        </p>
+        <p className="mt-0.5 text-xs text-slate-500">
+          Demande-moi en langage naturel — ou pars d'un exemple :
+        </p>
+      </div>
+      <div className="mt-4 grid gap-1.5">
         {list.map((ex, i) => (
           <button
             key={i}
             onClick={() => onPick(ex)}
-            className="block w-full text-left text-xs text-slate-600 hover:text-slate-900 hover:bg-slate-50 px-2 py-1.5 rounded border border-slate-100 hover:border-slate-200 transition"
+            className="flex w-full items-start gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-left text-xs text-slate-700 transition hover:border-brand-600/60 hover:bg-brand-50/40"
           >
-            <span className="text-slate-400">→</span> <span className="italic">{ex}</span>
+            <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand-700" />
+            {ex}
           </button>
         ))}
       </div>
     </div>
-  );
-}
-
-const URL_RE = /(https?:\/\/[^\s]+)/g;
-
-// Rend cliquables les URLs (ex : liens Google Maps) dans le texte de l'assistant.
-function Linkify({ text }: { text: string }) {
-  const parts = text.split(URL_RE);
-  return (
-    <>
-      {parts.map((part, i) =>
-        /^https?:\/\//.test(part) ? (
-          <a
-            key={i}
-            href={part}
-            target="_blank"
-            rel="noreferrer"
-            className="text-blue-600 underline break-all hover:text-blue-800"
-          >
-            {part}
-          </a>
-        ) : (
-          part
-        ),
-      )}
-    </>
   );
 }
 
@@ -433,7 +458,7 @@ function MessageBlock({ message }: { message: Message }) {
     if (typeof message.content === "string") {
       return (
         <div className="flex justify-end">
-          <div className="bg-slate-900 text-white rounded-2xl rounded-tr-sm px-3.5 py-2 max-w-[85%] text-sm whitespace-pre-wrap">
+          <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-tr-sm bg-brand-800 px-3.5 py-2 text-sm text-white shadow-sm">
             {message.content}
           </div>
         </div>
@@ -449,25 +474,13 @@ function MessageBlock({ message }: { message: Message }) {
   }
 
   if (typeof message.content === "string") {
-    return (
-      <div className="flex justify-start">
-        <div className="bg-slate-100 rounded-2xl rounded-tl-sm px-3.5 py-2 max-w-[85%] text-sm whitespace-pre-wrap">
-          <Linkify text={message.content} />
-        </div>
-      </div>
-    );
+    return <AssistantBubble text={message.content} />;
   }
   return (
     <div className="space-y-1">
       {message.content.map((b, i) => {
         if (b.type === "text" && b.text) {
-          return (
-            <div key={i} className="flex justify-start">
-              <div className="bg-slate-100 rounded-2xl rounded-tl-sm px-3.5 py-2 max-w-[85%] text-sm whitespace-pre-wrap">
-                <Linkify text={b.text} />
-              </div>
-            </div>
-          );
+          return <AssistantBubble key={i} text={b.text} />;
         }
         if (b.type === "tool_use") {
           return <ToolUse key={i} block={b} />;
@@ -478,21 +491,37 @@ function MessageBlock({ message }: { message: Message }) {
   );
 }
 
+function AssistantBubble({ text }: { text: string }) {
+  return (
+    <div className="flex justify-start">
+      <div className="max-w-[92%] rounded-2xl rounded-tl-sm border border-slate-200 bg-white px-3.5 py-2 shadow-sm">
+        <ChatMarkdown text={text} />
+      </div>
+    </div>
+  );
+}
+
+function toolLabel(name: string): string {
+  return TOOL_LABELS[name] ?? name;
+}
+
 function ToolUse({
   block,
 }: {
   block: Extract<ContentBlock, { type: "tool_use" }>;
 }) {
   return (
-    <details className="border border-blue-200 bg-blue-50 rounded-md text-xs">
-      <summary className="cursor-pointer px-2.5 py-1.5 select-none flex items-center gap-1.5">
-        <span className="text-blue-600">→</span>
-        <span className="font-mono font-medium text-blue-900">{block.name}</span>
-        <span className="text-blue-700">
-          ({Object.keys(block.input ?? {}).join(", ") || "—"})
+    <details className="group max-w-[92%] rounded-lg border border-slate-200 bg-slate-50/60 text-xs">
+      <summary className="flex cursor-pointer select-none items-center gap-2 px-2.5 py-1.5 text-slate-600 hover:text-slate-900">
+        <span className="grid h-4.5 w-4.5 shrink-0 place-items-center rounded bg-brand-50 text-brand-700">
+          <Wrench className="h-3 w-3" />
+        </span>
+        <span className="font-medium">{toolLabel(block.name)}</span>
+        <span className="font-mono text-[10px] text-slate-400">
+          {block.name}
         </span>
       </summary>
-      <pre className="px-2.5 py-1.5 border-t border-blue-200 overflow-x-auto text-blue-900 bg-blue-50/60">
+      <pre className="overflow-x-auto border-t border-slate-200 px-2.5 py-1.5 text-slate-700">
         {JSON.stringify(block.input, null, 2)}
       </pre>
     </details>
@@ -505,17 +534,34 @@ function ToolResult({
   block: Extract<ContentBlock, { type: "tool_result" }>;
 }) {
   const isError = block.is_error;
-  const cls = isError
-    ? "border-red-200 bg-red-50 text-red-900"
-    : "border-emerald-200 bg-emerald-50 text-emerald-900";
-  const label = isError ? "🚫 résultat (erreur)" : "✓ résultat";
   return (
-    <details className={`border ${cls} rounded-md text-xs`}>
-      <summary className="cursor-pointer px-2.5 py-1.5 select-none flex items-center gap-2">
-        <span>{label}</span>
-        <span className="opacity-60">{block.content.length} chars</span>
+    <details
+      className={cn(
+        "max-w-[92%] rounded-lg border text-xs",
+        isError
+          ? "border-red-200 bg-red-50 text-red-900"
+          : "border-slate-200 bg-slate-50/60 text-slate-600",
+      )}
+    >
+      <summary className="flex cursor-pointer select-none items-center gap-2 px-2.5 py-1.5 hover:text-slate-900">
+        <span
+          className={cn(
+            "grid h-4.5 w-4.5 shrink-0 place-items-center rounded",
+            isError
+              ? "bg-red-100 text-red-700"
+              : "bg-emerald-50 text-emerald-700",
+          )}
+        >
+          {isError ? <X className="h-3 w-3" /> : <Check className="h-3 w-3" />}
+        </span>
+        <span className="font-medium">
+          {isError ? "Erreur du tool" : "Résultat"}
+        </span>
+        <span className="text-[10px] opacity-60">
+          {(block.content.length / 1000).toFixed(1).replace(".", ",")} k car.
+        </span>
       </summary>
-      <pre className="px-2.5 py-1.5 border-t border-current/10 overflow-x-auto whitespace-pre-wrap max-h-64">
+      <pre className="max-h-64 overflow-x-auto whitespace-pre-wrap border-t border-current/10 px-2.5 py-1.5">
         {block.content}
       </pre>
     </details>

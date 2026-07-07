@@ -32,13 +32,21 @@ model Patient {
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 
+  medecinTraitant   User?     @relation("MedecinTraitant", fields: [medecinTraitantId], references: [id])
+  medecinTraitantId String?
+
   ordonnances       Ordonnance[]
   visites           Visit[]
+  constantes        Constante[]
+  commentaires      Commentaire[]
+  suiviRdvs         SuiviRdv[]
+
+  @@index([medecinTraitantId])
 }
 
 model User {
   id                  String   @id @default(cuid())
-  role                String   // 'medecin' | 'ide' | 'psad_admin'
+  role                String   // 'medecin' | 'ide' | 'psad_admin' | 'secretaire'
   civilite            String
   nom                 String
   prenom              String
@@ -47,16 +55,28 @@ model User {
   rppsFictif          String?  @unique
   adeliFictif         String?  @unique
   specialite          String?  // pour médecins
+  adresse             String?  // adresse d'exercice (cabinet / service)
+  ville               String?
+  codePostal          String?
   signaturePubKeyFake String?
   createdAt           DateTime @default(now())
 
   etablissementId     String?
   etablissement       Etablissement? @relation(fields: [etablissementId], references: [id])
 
-  ordonnancesDemandees Ordonnance[] @relation("Demandeur")
-  ordonnancesSignees   Ordonnance[] @relation("Signataire")
-  visitesIde           Visit[]      @relation("VisitIde")
+  // Secrétariat : une secrétaire est rattachée à un médecin.
+  secretaireDe        User?   @relation("MedecinSecretaires", fields: [secretaireDeId], references: [id])
+  secretaireDeId      String?
+  secretaires         User[]  @relation("MedecinSecretaires")
+
+  ordonnancesDemandees Ordonnance[]  @relation("Demandeur")
+  ordonnancesSignees   Ordonnance[]  @relation("Signataire")
+  visitesIde           Visit[]       @relation("VisitIde")
   auditLogs            AuditLog[]
+  patientsTraites      Patient[]     @relation("MedecinTraitant")
+  constantesMesurees   Constante[]   @relation("ConstanteMesureur")
+  commentairesRediges  Commentaire[] @relation("CommentaireAuteur")
+  suivisAssignes       SuiviRdv[]    @relation("SuiviAssigne")
 }
 
 model Etablissement {
@@ -181,6 +201,70 @@ model Visit {
   @@index([ideId])
   @@index([patientId])
   @@index([status])
+}
+
+// --- Suivi patient : constantes vitales & commentaires ---
+
+model Constante {
+  id                 String   @id @default(cuid())
+
+  patient            Patient  @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  patientId          String
+
+  mesurePar          User?    @relation("ConstanteMesureur", fields: [mesureParId], references: [id])
+  mesureParId        String?
+
+  mesureLe           DateTime @default(now())
+
+  poidsKg            Float?
+  tailleCm           Float?
+  temperatureC       Float?
+  tensionSystolique  Int?     // mmHg
+  tensionDiastolique Int?     // mmHg
+  frequenceCardiaque Int?     // bpm
+  spo2               Int?     // saturation en O2, %
+
+  note               String?
+  createdAt          DateTime @default(now())
+
+  @@index([patientId, mesureLe])
+}
+
+// RDV de suivi planifiés (calendrier du dossier patient). La cadence est
+// libre pour l'instant (échéance posée « au pif » à la création).
+model SuiviRdv {
+  id         String    @id @default(cuid())
+
+  patient    Patient   @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  patientId  String
+
+  assigne    User?     @relation("SuiviAssigne", fields: [assigneId], references: [id])
+  assigneId  String?
+
+  motif      String
+  dueAt      DateTime  // échéance du RDV de suivi
+  status     String    @default("planned") // 'planned' | 'done' | 'cancelled'
+  doneAt     DateTime?
+  note       String?
+  createdAt  DateTime  @default(now())
+
+  @@index([patientId, dueAt])
+  @@index([status, dueAt])
+}
+
+model Commentaire {
+  id        String   @id @default(cuid())
+
+  patient   Patient  @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  patientId String
+
+  auteur    User?    @relation("CommentaireAuteur", fields: [auteurId], references: [id])
+  auteurId  String?
+
+  texte     String
+  createdAt DateTime @default(now())
+
+  @@index([patientId, createdAt])
 }
 
 // --- Audit log (transparence IA) ---

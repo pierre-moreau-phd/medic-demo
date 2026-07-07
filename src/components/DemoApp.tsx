@@ -13,7 +13,7 @@ import {
 } from "./ui/sheet";
 import { Button } from "./ui/button";
 
-export function DemoApp() {
+export function DemoApp({ initialInput }: { initialInput?: string } = {}) {
   const [refreshKey, setRefreshKey] = useState(0);
   const [sheetOpen, setSheetOpen] = useState(false);
 
@@ -25,6 +25,7 @@ export function DemoApp() {
     <div className="grid grid-cols-1 lg:grid-cols-[1fr_380px] gap-4 h-full min-h-0">
       <Chat
         onChatComplete={handleChatComplete}
+        initialInput={initialInput}
         rightSlot={
           <div className="lg:hidden">
             <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>

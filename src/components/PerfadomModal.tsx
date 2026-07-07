@@ -30,9 +30,16 @@ type Props = {
     signer: { civilite: string; nom: string; prenom: string } | null;
   };
   metadata: PerfadomMetadata;
+  commentaire?: string | null;
 };
 
-export function PerfadomModal({ open, onClose, ordonnance, metadata }: Props) {
+export function PerfadomModal({
+  open,
+  onClose,
+  ordonnance,
+  metadata,
+  commentaire,
+}: Props) {
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
       <DialogContent hideClose className="max-w-4xl">
@@ -64,7 +71,11 @@ export function PerfadomModal({ open, onClose, ordonnance, metadata }: Props) {
           </div>
         </DialogHeader>
         <div className="p-5 perfadom-print overflow-y-auto">
-          <PerfadomFormView ordonnance={ordonnance} metadata={metadata} />
+          <PerfadomFormView
+            ordonnance={ordonnance}
+            metadata={metadata}
+            commentaire={commentaire}
+          />
         </div>
       </DialogContent>
     </Dialog>

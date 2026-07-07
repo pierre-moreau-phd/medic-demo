@@ -28,8 +28,8 @@ export const TabsTrigger = React.forwardRef<
       "relative flex-1 px-3 py-2.5 text-xs font-medium text-slate-500 transition",
       "hover:text-slate-700",
       "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400 rounded-sm",
-      "data-[state=active]:text-slate-900",
-      "data-[state=active]:after:absolute data-[state=active]:after:inset-x-0 data-[state=active]:after:-bottom-px data-[state=active]:after:h-0.5 data-[state=active]:after:bg-slate-900",
+      "data-[state=active]:text-brand-800",
+      "data-[state=active]:after:absolute data-[state=active]:after:inset-x-0 data-[state=active]:after:-bottom-px data-[state=active]:after:h-0.5 data-[state=active]:after:bg-brand-700",
       className,
     )}
     {...props}
