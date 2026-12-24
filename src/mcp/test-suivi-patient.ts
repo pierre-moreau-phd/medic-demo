@@ -190,13 +190,13 @@ async function main() {
       arguments: {
         caller_id: sophie.id,
         patient_id: moreau.id,
-        telephoneFixe: "0353013456",
+        telephoneFixe: "0353011234",
         medecin_traitant_id:
           medecins.users.find((m) => m.nom === "Petit")?.id ?? marie.id,
       },
     }),
   );
-  assert(upd.ok && upd.patient.telephoneFixe === "0353013456", "téléphone mis à jour");
+  assert(upd.ok && upd.patient.telephoneFixe === "0353011234", "téléphone mis à jour");
   assert(upd.patient.medecinTraitant?.nom === "Petit", "médecin traitant mis à jour");
   const badMed = extractText(
     await client.callTool({

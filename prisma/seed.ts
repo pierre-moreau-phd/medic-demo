@@ -146,7 +146,7 @@ const ETABLISSEMENTS: Array<{
     codePostal: "80054",
     finess: "800999001",
     numAm: "8009990010",
-    telephone: "0353018000",
+    telephone: "0353010100",
   },
 ];
 
@@ -170,13 +170,13 @@ const USERS: Array<{
   // pour role=secretaire : nom du médecin de rattachement
   secretaireDeNom?: string;
 }> = [
-  { id: "user-lefevre", role: "medecin", civilite: "Dr.", nom: "Lefèvre", prenom: "Marie", email: "marie.lefevre@medic-demo.fr", telephone: "0353018001", rppsFictif: "10001234567", specialite: "Médecine générale", adresse: "Cabinet médical — 23 place de l'Exemple", ville: "Amiens", codePostal: "80000", etablissement: "chu" },
-  { id: "user-petit", role: "medecin", civilite: "Dr.", nom: "Petit", prenom: "Hugo", email: "hugo.petit@medic-demo.fr", telephone: "0353018002", rppsFictif: "10001234568", specialite: "Pneumologie", adresse: "Hôpital Démo Picardie — Service de pneumologie, 10 avenue de l'Exemple", ville: "Amiens", codePostal: "80054", etablissement: "chu" },
+  { id: "user-lefevre", role: "medecin", civilite: "Dr.", nom: "Lefèvre", prenom: "Marie", email: "marie.lefevre@medic-demo.fr", telephone: "0353010101", rppsFictif: "10001234567", specialite: "Médecine générale", adresse: "Cabinet médical — 23 place de l'Exemple", ville: "Amiens", codePostal: "80000", etablissement: "chu" },
+  { id: "user-petit", role: "medecin", civilite: "Dr.", nom: "Petit", prenom: "Hugo", email: "hugo.petit@medic-demo.fr", telephone: "0353010102", rppsFictif: "10001234568", specialite: "Pneumologie", adresse: "Hôpital Démo Picardie — Service de pneumologie, 10 avenue de l'Exemple", ville: "Amiens", codePostal: "80054", etablissement: "chu" },
   { id: "user-dubois", role: "ide", civilite: "Mme", nom: "Dubois", prenom: "Sophie", email: "sophie.dubois@medic-demo.fr", telephone: "0353010010", adeliFictif: "807701111", etablissement: "psad" },
   { id: "user-roux", role: "ide", civilite: "Mme", nom: "Roux", prenom: "Camille", email: "camille.roux@medic-demo.fr", telephone: "0353010011", adeliFictif: "807702222", etablissement: "psad" },
   { id: "user-garcia", role: "psad_admin", civilite: "M.", nom: "Garcia", prenom: "Jean-Luc", email: "jl.garcia@medic-demo.fr", telephone: "0353010099", etablissement: "psad" },
-  { id: "user-marchand", role: "secretaire", civilite: "Mme", nom: "Marchand", prenom: "Nathalie", email: "nathalie.marchand@medic-demo.fr", telephone: "0353018003", etablissement: "chu", secretaireDeNom: "Lefèvre" },
-  { id: "user-benali", role: "secretaire", civilite: "M.", nom: "Benali", prenom: "Karim", email: "karim.benali@medic-demo.fr", telephone: "0353018004", etablissement: "chu", secretaireDeNom: "Petit" },
+  { id: "user-marchand", role: "secretaire", civilite: "Mme", nom: "Marchand", prenom: "Nathalie", email: "nathalie.marchand@medic-demo.fr", telephone: "0353010103", etablissement: "chu", secretaireDeNom: "Lefèvre" },
+  { id: "user-benali", role: "secretaire", civilite: "M.", nom: "Benali", prenom: "Karim", email: "karim.benali@medic-demo.fr", telephone: "0353010104", etablissement: "chu", secretaireDeNom: "Petit" },
 ];
 
 // Patients nommés (utilisés pour les scénarios démo précis : PERFADOM, etc.)

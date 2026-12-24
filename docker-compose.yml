@@ -1,7 +1,6 @@
-# medic-demo sur le serveur — bind localhost only, exposition via `tailscale funnel`.
-# Compat docker-compose v1 (workaround stop+rm+up — cf. doc Docker Compose).
-
-version: "3.8"
+# medic-demo — l'application écoute sur la boucle locale ; l'accès passe par
+# un reverse-proxy nginx protégé par Basic Auth (voir nginx/.htpasswd.example).
+# Variables d'environnement : copier .env.docker.example en .env.docker.
 
 services:
   medic-demo:
@@ -16,12 +15,8 @@ services:
     environment:
       DATABASE_URL: "file:/app/data/dev.db"
       NODE_ENV: production
-      WHISPER_URL: "http://whisper:9000/asr"
     volumes:
       - medic-demo-data:/app/data
-    networks:
-      - default
-      - whisper-net
 
   medic-demo-proxy:
     image: nginx:alpine
@@ -34,14 +29,6 @@ services:
       - ./nginx/.htpasswd:/etc/nginx/.htpasswd:ro
     depends_on:
       - medic-demo
-    networks:
-      - default
 
 volumes:
   medic-demo-data:
-
-networks:
-  default:
-  whisper-net:
-    external: true
-    name: whisper-net

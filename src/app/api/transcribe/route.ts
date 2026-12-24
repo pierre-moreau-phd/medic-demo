@@ -8,13 +8,12 @@ export const runtime = "nodejs";
 export const maxDuration = 120;
 
 /**
- * Transcription audio via whisper.cpp local (whisper-cli) sur la machine locale.
+ * Transcription audio locale via whisper.cpp (whisper-cli).
  *
- * Avant 2026-05-27 : appel HTTP au sidecar Whisper (modèle `small`).
- * Depuis 2026-05-27 (pour une démo client) : whisper-cli local avec
- * `ggml-large-v3.bin` — qualité nettement meilleure sur le vocabulaire
- * médical (salbutamol, budésonide, ipratropium, salmétérol, etc.) que le
- * `small` du sidecar, qui dérive sur les noms de molécules.
+ * Une première version appelait un service Whisper HTTP séparé (modèle
+ * `small`). Le modèle `ggml-large-v3.bin` exécuté localement est nettement
+ * meilleur sur le vocabulaire médical (salbutamol, budésonide, ipratropium,
+ * salmétérol, etc.), là où `small` dérive sur les noms de molécules.
  *
  * Configuration via `.env.local` :
  *   WHISPER_BIN          (défaut : /opt/homebrew/bin/whisper-cli)
