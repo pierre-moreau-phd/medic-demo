@@ -11,7 +11,7 @@ export const maxDuration = 120;
  * Transcription audio via whisper.cpp local (whisper-cli) sur la machine locale.
  *
  * Avant 2026-05-27 : appel HTTP au sidecar Whisper (modèle `small`).
- * Depuis 2026-05-27 (pour la démo client) : whisper-cli local avec
+ * Depuis 2026-05-27 (pour une démo client) : whisper-cli local avec
  * `ggml-large-v3.bin` — qualité nettement meilleure sur le vocabulaire
  * médical (salbutamol, budésonide, ipratropium, salmétérol, etc.) que le
  * `small` du sidecar, qui dérive sur les noms de molécules.

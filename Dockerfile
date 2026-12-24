@@ -1,6 +1,6 @@
 # medic-demo — image de déploiement pour le serveur (derrière Tailscale serve)
 # Next.js 15 + Prisma SQLite + MCP server + Anthropic SDK.
-# Données 100% fictives, démo client
+# Données 100% fictives, démo commerciale.
 
 FROM node:20-alpine
 

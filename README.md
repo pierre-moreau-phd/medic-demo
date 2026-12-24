@@ -1,10 +1,12 @@
 # medic-demo
 
+> ⛔ **Projet arrêté (15-07-2026).** Preuve de concept archivée, non maintenue. Toutes les données (patients, soignants, établissements) sont fictives.
+
 Démo MCP Ordonnance — vertical slice de Medic pour pitcher le wedge IA + MCP en 5 minutes.
 
 **Stack** : Next.js 15 · TypeScript · Prisma + SQLite · Anthropic SDK · MCP SDK · Faker FR · Tailwind 4.
 
-**Statut** : J1 du sprint démo (init + schéma + seed). Voir Notion `Démo MCP Ordonnance — Spec`.
+**Statut** : ⛔ arrêté (voir bandeau ci-dessus).
 
 ## Quickstart
 
