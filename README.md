@@ -1,44 +1,66 @@
-# medic-demo
+# Medic — ordonnances rédigées par un agent IA
+
+Preuve de concept : un soignant dicte sa demande, un agent Claude pilote un serveur d'outils MCP et prépare une ordonnance structurée, prête à être signée.
 
 > ⛔ **Projet arrêté (15-07-2026).** Preuve de concept archivée, non maintenue. Toutes les données (patients, soignants, établissements) sont fictives.
 
-Démo MCP Ordonnance — vertical slice de Medic pour pitcher le wedge IA + MCP en 5 minutes.
+![Écran de l'assistant : suggestions de demandes et liste des ordonnances](docs/captures/assistant.png)
 
-**Stack** : Next.js 15 · TypeScript · Prisma + SQLite · Anthropic SDK · MCP SDK · Faker FR · Tailwind 4.
+## Ce que ça fait
 
-**Statut** : ⛔ arrêté (voir bandeau ci-dessus).
+- **Dictée vocale** transcrite en local par whisper.cpp (modèle large-v3), ou saisie au clavier.
+- **Agent Claude** (API Anthropic, réponses en streaming) qui choisit et enchaîne les 30 outils d'un serveur **MCP** : patients, médicaments, matériel, ordonnances, signature, stock, tournée infirmière, suivi patient.
+- **Ordonnances structurées** : formulaires réglementés PERFADOM (perfusion à domicile, S3327) et OAH (oxygénothérapie à domicile, S3326), ordonnance classique, renouvellement, export PDF.
+- **Contrôle des droits par rôle (RBAC)** appliqué par le serveur d'outils : médecin, infirmier·ère, secrétariat, administrateur du prestataire. Seul un médecin peut signer.
+- **Vérification des interactions** et contre-indications à chaque brouillon (moteur de démonstration à 7 règles).
+- **Journal d'audit** de chaque action.
 
-## Quickstart
+![Formulaire PERFADOM d'un patient fictif, ouvert depuis son dossier](docs/captures/formulaire-perfadom.png)
 
-```bash
-npm install
-npm run db:migrate                # crée la DB SQLite + applique le schéma
-npm run db:seed                   # injecte 50 patients, 20 machines, ~50 médicaments, 30 ordonnances
-echo 'ANTHROPIC_API_KEY=sk-ant-…' >> .env   # requis pour le chat
-npm run dev                       # http://localhost:3000
+## Architecture
+
+```
+Navigateur (Next.js / React)
+  │ texte ou audio
+  ▼
+API Next.js ── /api/transcribe ─► ffmpeg + whisper.cpp (local)
+  │ /api/chat
+  ▼
+Boucle agent (SDK Anthropic, streaming) ⇄ client MCP (stdio)
+                                              │
+                                              ▼
+                         Serveur MCP : 30 outils, RBAC, audit
+                                              │
+                                              ▼
+                              Prisma + SQLite (données fictives)
 ```
 
-## Scripts
+## Lancer en local
 
-- `npm run dev` — Next.js dev (UI + API)
-- `npm run db:seed` · `npm run db:reset` · `npm run db:studio`
-- `npm run mcp:server` — lance le serveur MCP stdio en standalone (test Claude Desktop)
-- `npm run mcp:test` — script de validation end-to-end des 11 tools
+Prérequis : Node.js 20 ou plus, une clé API Anthropic (nécessaire pour le chat). Pour la dictée : `brew install whisper-cpp ffmpeg` et le modèle `ggml-large-v3.bin` dans `whisper-models/`.
 
-## Structure
+```bash
+cp .env.example .env     # puis renseigner ANTHROPIC_API_KEY
+npm install
+npm run db:migrate       # crée la base SQLite et injecte les données fictives
+npm run dev              # http://localhost:3000
+```
 
-- `prisma/schema.prisma` — modèle de données démo
-- `prisma/seed.ts` — données fictives FR
-- `src/mcp/server.ts` — serveur MCP stdio (11 tools, RBAC, audit log)
-- `src/mcp/test-client.ts` — validation end-to-end
-- `src/lib/db.ts` · `rbac.ts` · `audit.ts` — helpers
-- `src/lib/mcp-client.ts` — singleton MCP client (utilisé par l'API Next.js)
-- `src/lib/anthropic-loop.ts` — orchestration Claude + MCP tools
-- `src/app/api/chat/route.ts` · `users/route.ts` — endpoints
-- `src/app/page.tsx` · `src/components/Chat.tsx` — UI chat
+- `npm run db:seed` : réinitialise les données de démonstration.
+- `npm run test:mcp` : tests d'intégration des outils MCP (sans clé API).
 
-## Notes
+Un `Dockerfile` et un `docker-compose.yml` (application + reverse-proxy nginx avec Basic Auth) sont fournis, non revérifiés depuis l'arrêt du projet ; l'image n'inclut pas whisper.cpp.
 
-- **Données 100 % fictives.** Aucune donnée réelle de patient.
-- **Pas de HDS, pas de RGPD, pas d'eCPS** — c'est une démo, pas un produit.
-- Vertical slice indépendant : code 100 % à Pierre, intégrable dans Medic plus tard.
+Ce n'est pas un produit : ni hébergement HDS, ni authentification réelle (l'utilisateur se choisit dans un menu), ni base médicamenteuse certifiée.
+
+## Technologies
+
+Next.js 15 · React 19 · TypeScript · Tailwind CSS 4 · shadcn/ui · Prisma + SQLite · SDK Anthropic · SDK Model Context Protocol · whisper.cpp · @react-pdf/renderer · Faker · Playwright
+
+## Licence
+
+MIT, voir [LICENSE](LICENSE).
+
+---
+
+Projet de Pierre Moreau — https://pierre-moreau-phd.github.io/CV/
